@@ -93,7 +93,7 @@ impl Report {
         let mut advisory: Vec<String> = Vec::new();
         if !self.soft_warnings.is_empty() {
             advisory.push(format!(
-                "软门 {} 条（只提示不阻断；.dk/config.json 可调阈值）",
+                "软门 {} 条（只提示不阻断；调阈值用 `dk config 键=值`）",
                 self.soft_warnings.len()
             ));
         }

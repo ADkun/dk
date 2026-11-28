@@ -205,7 +205,7 @@ init    sweep   check   get   put   map   tokens   config   serve   mcp
 - `serve` —— NDJSON，一行一帧 `{id,tool,args}` → `{id,ok,result|error}`（DSH 插件与自建 harness 走这个）
 - `mcp` —— MCP stdio 服务器（JSON-RPC 2.0），给支持 MCP 的 agent 直接注册
 - `tokens` —— 统计卡片体量与 token 估算，判断索引是否已经贵到该拆
-- `config` —— 打印 .dk/config.json 的 limits 六键默认值与示例、以及本仓生效阈值（调阈值只动这一个文件，坏配置会在 dk check 的建议段提醒）
+- `config` —— 无参：打印 .dk/config.json 的 limits 六键默认值、示例与本仓生效阈值；`config a=450 total=1000`：把给定键写回（校验键名与非负整数，坏 JSON 报错不覆盖）——调阈值走这条命令，不必手改 JSON；坏配置会在 dk check 的建议段提醒
 - `-C <dir>` —— 指定仓库根，默认当前目录。dk 自己不上溯——上溯是壳的职责（见 [package/README.md](package/README.md)）
 
 ## 三条硬边界
@@ -268,7 +268,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 node scripts/version.mjs                   # 版本号三处同号（CI 的第一道就是它）
 node --test package/test/prompt.test.mjs   # 插件壳单元测试（需先 cargo build）
-node package/test/e2e.mjs                  # 插件壳端到端：fake ctx 跑真链路，77 条断言
+node package/test/e2e.mjs                  # 插件壳端到端：fake ctx 跑真链路，79 条断言
 node scripts/check-maintain.mjs            # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查
 dk check                                   # 本仓库索引是否一致（CI 最后一步就是它）
 ```

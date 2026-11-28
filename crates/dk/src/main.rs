@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use dk_core::check;
 use dk_core::serve;
-use dk_core::store::{Lock, PutEntry, Store};
+use dk_core::store::{limit_keys, Lock, PutEntry, Store};
 use dk_core::sweep;
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -75,8 +75,12 @@ enum Cmd {
     Mcp,
     /// 统计卡片体量与 token 估算
     Tokens,
-    /// 打印 .dk/config.json 的 limits 写法（6 键）与本仓生效阈值
-    Config,
+    /// 打印或设置 .dk/config.json 的 limits（6 键）：无参看写法与本仓生效值，KEY=VALUE 直接落盘
+    Config {
+        /// 要写入的阈值，形如 a=450 total=1000；合法键 f/a/s/r_items/total/sweep_batch
+        #[arg(value_name = "KEY=VALUE")]
+        set: Vec<String>,
+    },
 }
 
 fn main() {
@@ -153,7 +157,7 @@ fn run() -> Result<()> {
                     ("可修复坏行（dk check --fix）", &r.repairable),
                     ("重复卡", &r.duplicate),
                     (
-                        "config 问题（.dk/config.json，`dk config` 看写法）",
+                        "config 问题（`dk config` 看写法，`dk config 键=值` 修改）",
                         &r.config_warnings,
                     ),
                 ] {
@@ -189,8 +193,18 @@ fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Config => {
-            print!("{}", store.config_report());
+        Cmd::Config { set } => {
+            if set.is_empty() {
+                print!("{}", store.config_report());
+                return Ok(());
+            }
+            let pairs = parse_limit_assignments(&set)?;
+            store.set_limits(&pairs)?;
+            store.reload_config();
+            for (k, v) in &pairs {
+                println!("已写入 .dk/config.json：limits.{k} = {v}");
+            }
+            println!("{}", store.config_report());
             Ok(())
         }
         Cmd::Get { paths } => {
@@ -495,4 +509,27 @@ fn human(n: u64) -> String {
     } else {
         format!("{n}B")
     }
+}
+
+/// 把 `键=值` 命令行参数解析成 `(合法键, 非负整数)`。键必须属于 `limit_keys()`，
+/// 这样错误的键与值在写盘前就报错，并给出可用键；不会把脏数据写进 .dk/config.json。
+fn parse_limit_assignments(args: &[String]) -> Result<Vec<(&'static str, usize)>> {
+    let keys = limit_keys();
+    let mut out = Vec::with_capacity(args.len());
+    for raw in args {
+        let (k, v) = raw
+            .split_once('=')
+            .with_context(|| format!("`{raw}` 不是 键=值 形式（例：a=450）"))?;
+        let k = k.trim();
+        let v = v.trim();
+        let key = *keys
+            .iter()
+            .find(|&&x| x == k)
+            .with_context(|| format!("未知键 `{k}`（可用：{}）", keys.join(", ")))?;
+        let n: usize = v
+            .parse()
+            .with_context(|| format!("`{raw}` 的值需为非负整数"))?;
+        out.push((key, n));
+    }
+    Ok(out)
 }

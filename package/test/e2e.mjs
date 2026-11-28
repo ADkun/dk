@@ -355,6 +355,19 @@ ok('同一 serve 进程改回默认后软门消失（不是启动时缓存）',
   'soft_warnings=' + JSON.stringify(softOff.soft_warnings).slice(0, 100))
 rmSync(cfgPath, { force: true })
 
+// dk config 从只读变可写（v0.3.12）：命令行直接写回 .dk/config.json，模型不必手改 JSON。
+const cfgSet = cli(['config', '-C', TEMP, 'a=450', 'total=1000'])
+const cfgFile = JSON.parse(readFileSync(cfgPath, 'utf8'))
+ok('dk config 键=值 直接把阈值写进 .dk/config.json（不必手改）',
+  cfgFile.limits.a === 450 && cfgFile.limits.total === 1000 && /本仓生效阈值：.*a=450/.test(cfgSet.out),
+  (cfgSet.out + cfgSet.err).trim().slice(0, 120))
+const cfgBad = cli(['config', '-C', TEMP, 'nope=1'])
+const cfgKept = JSON.parse(readFileSync(cfgPath, 'utf8'))
+ok('dk config 拒未知键且不写脏数据（文件仍是上次的合法值）',
+  /未知键/.test(cfgBad.err) && cfgKept.limits.a === 450,
+  (cfgBad.err || '').trim().slice(0, 80))
+rmSync(cfgPath, { force: true })
+
 console.log('== 跟着会话目录走：不给 root 时上溯到仓库根 ==')
 const up = makeCtx(join(TEMP, 'src'))
 const upMod = await import(pathToFileURL(PLUGIN).href + '?v=4')

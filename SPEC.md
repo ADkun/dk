@@ -1,4 +1,4 @@
-# dk — 代码认知层（SPEC v0.3.11）
+# dk — 代码认知层（SPEC v0.3.12）
 
 > 一行一张卡，一次写入一次收获。**任意体量的项目，AOCI 级治理能力，零重建成本。**
 > Rust · 不依赖 git · 不依赖 harness · 单文件分发
@@ -409,7 +409,7 @@ AGENTS.md 受管块内容（不得出现 harness 工具名，见 A5）：
 
 软门不阻断的理由：不同项目的密度天然不同，用硬门会把写得好的长卡砍掉。**可见性 > 强制。** `dk_put` 只对本批写入的卡报软门告警；`dk check` 对全库报。
 
-**配置覆盖（已实现）**：软门阈值可在 `.dk/config.json` 的 `limits` 段逐项覆盖，形如 `{"limits":{"a":450}}`；未列出的项沿用默认值，文件缺失＝全用默认；解析失败 / 未知键 / 类型不对会退回默认或忽略该键，并在 `dk check` 的「建议（不阻断）」段列出（`dk config` 打印 6 键的默认值与示例）——坏配置仍不能让 `dk check` 失败。软门阈值决定 `dk_put` / `dk_check` 的超长提示与 `dk_sweep` / CLI `dk sweep` 的每批文件数（`sweep_batch`），从不阻断写入、不进 `is_clean`。**配置每次调用都重读**：`dk serve` / `dk mcp` 在每个请求前重读 `.dk/config.json`（`Store::reload_config`），与每次新进程的 CLI 行为一致——改配置无需重启长驻进程，两条路不会漂移。
+**配置覆盖（已实现）**：软门阈值可在 `.dk/config.json` 的 `limits` 段逐项覆盖，形如 `{"limits":{"a":450}}`；未列出的项沿用默认值，文件缺失＝全用默认；解析失败 / 未知键 / 类型不对会退回默认或忽略该键，并在 `dk check` 的「建议（不阻断）」段列出（`dk config` 打印 6 键的默认值与示例；`dk config 键=值` 直接写回该段——调阈值走这条命令，不必手改 JSON）。坏配置仍不能让 `dk check` 失败。软门阈值决定 `dk_put` / `dk_check` 的超长提示与 `dk_sweep` / CLI `dk sweep` 的每批文件数（`sweep_batch`），从不阻断写入、不进 `is_clean`。**配置每次调用都重读**：`dk serve` / `dk mcp` 在每个请求前重读 `.dk/config.json`（`Store::reload_config`），与每次新进程的 CLI 行为一致——改配置无需重启长驻进程，两条路不会漂移。
 
 ---
 
@@ -633,7 +633,7 @@ MCP 壳（`dk mcp`）冒烟：喂 `initialize` / `notifications/initialized` / `
 
 DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH，按插件契约伪造
 `ctx.tools.register` / `ctx.effect` / `ctx.get('workingDirectory')` / `ctx.get('systemPrompt')`），
-**77 条断言全过**（另有 12 条逐工具检查只计失败、不进 77 这个数）：
+**79 条断言全过**（另有 12 条逐工具检查只计失败、不进 79 这个数）：
 
 | 组 | 断言 |
 |---|---|
@@ -817,3 +817,4 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 | 2026-11-29 | **v0.3.9：并发与正确性加固，无 API 变更**——一次针对「糊弄编译器」的全仓体检（生产代码 0 unsafe / 0 Mutex·RwLock / 0 unwrap·expect，八条门禁全绿），修 7 处缺陷并做收紧：① 锁文件写入 `pid`+纳秒 `token`，`Drop` 只删自己 token 的锁、心跳读到非己内容即停，堵住「A 心跳停顿被 B 接管后 A 结束误删 B 锁 → 三方互斥失效」；② `Index` 建 `postings` 倒排，BM25 不再逐词扫全卡，`retrieve` 的邻居去重改 `HashSet`+`retain` 全去重（旧 `dedup()` 只去相邻重复，同一邻居白占 spread 名额）；③ 坏 R 判据改 `managed::exists_in_repo`（库内且是文件），不再用裸 `exists()` 放过目录 / 库外；④ `check::repair` 读索引非 NotFound 失败即报错、写盘 `fsync` 后 rename；⑤ `sweep` 探测改用 `File::open().take(100KiB)`，不再整文件读入；⑥ `map`/`get` 不再白建整份倒排索引，倒排只在 `task` 分支构建；⑦ `card` 三处 `unwrap` 改 `let-else`、`dash` 用 `mem::take` 去白拷，`agents`/`check` 原子写临时名加 pid 且 `fsync`，`main` 的 `check --fix` 锁罩住 repair+run。另补 3 个回归测试（邻居去重、坏 R、锁接管），单测 68→71。 | 审计用只读通读 + 独立子代理对抗复核，复核结论「可以接收，无阻断项、无必须修的正确性缺陷」。这些问题不会让测试变红，只会在并发或大仓下偶发：锁缺 token 会让陈旧锁被误删，倒排缺失只伤性能，`dedup` 漏项只影响召回排序——先用审计把「糊弄编译器」的写法清零，再用回归测试钉住去重与坏 R 两处语义修正，防止下次改动无声回退。 |
 | 2026-11-29 | **v0.3.10：让 .dk/config.json 的坏配置可见，并新增 `dk config` 子命令**——① `store.rs` 的 `Limits::from_config` 从「坏 JSON 静默退回默认」改为返回 `(Limits, Vec<String>)`：解析失败 / 未知键 / 类型不对都收集成 warning，合法键照常生效；② `dk_check` 的 `Report` / 摘要 / JSON 增 `config_warnings`，与软门同列「建议（不阻断）」（exit 0、不进 `is_clean`）；③ 新增 CLI `dk config`（`store::config_report`）：打印 6 个 limit 键的默认值、含义、示例与本仓生效阈值——是「按需可查的那一处」，常驻入口（GUIDANCE / 工具描述）一个 config 字段都不加 | 反馈与讨论的落点：面向 agent 的常驻入口从不给 schema、坏配置又静默，零上下文的人既不知道怎么调、也不知道自己配错了。修法遵循「一处事实一个家」：完整参数只放 `dk config` 一份；报错可见但绝不阻断（可见性 > 强制原则） |
 | 2026-11-29 | **v0.3.11：让长驻进程的 .dk/config.json 与 CLI 同频（每请求重读）**——`Store` 新增 `reload_config()`（按磁盘上的 `.dk/config.json` 重算 `limits` 与 `config_warnings`）；`dk serve` 的 NDJSON 循环与 `dk mcp` 的 JSON-RPC 循环在每个请求前各调一次，`main` 里 store 改 `mut`。此前 `Store::open` 在进程启动读一次配置、`serve`/`mcp` 全程复用同一 Store，config 被缓存；而两者每请求都重读 map.txt（`store.load()`）——索引是活的、config 是死的。CLI 每次新进程本就重读，于是长驻路径与 CLI 对同一份 config 给出两种结果。修法是让 config 与 map.txt 同生命周期（读时就读、不存快照）：改配置无需重启 `dk serve`，DSH 工具与终端 CLI 行为一致。新增单测 `reload_config_reflects_file_changes_without_reopening`（单测 72→73）。 | 一致性优先：一个配置文件只能有一个「读的时刻」——按需读；把配置缓存在进程启动那一刻，等于给同一文件造了第二个真相，且长驻进程可能数天不重启，改配置永不生效。不选文件监听（notify/线程）——按请求读一个通常不存在的小文件近乎零成本，且不新增依赖（§0 少依赖）。
+| 2026-11-29 | **v0.3.12：`dk config` 从只读变可写——调阈值不再手改 .dk/config.json**——① `Store::set_limits` 读现有 config 对象、只覆盖给定 `limits` 键、保留其它键，漂亮打印后落盘（坏 JSON 报错不覆盖，不把用户别的内容冲掉）；② CLI `dk config KEY=VALUE...` 解析并校验（键限定 6 键、值为非负整数，错即报可用键），写完 `reload_config` 立即生效并打印生效阈值；`dk config` 无参行为不变；③ `dk_check` 软门提示与 CLI 体检的 config 提示统一改口为 `dk config 键=值`，不再让人去改文件。新增单测 `set_limits_merges_and_refuses_bad_json`（单测 73→74）。 | 用户原话「封装了 dk config 就该用起来、能用封装的就用封装的，而不是直接让模型去改文件」：此前 dk config 只读，软门提示却只说「.dk/config.json 可调阈值」，等于把改文件推给模型手写 JSON——而 map.txt 头早写着「手改必致坏行」。能写就不必读后再手改：命令接管解析/校验/合并/写回，模型与人只用一个入口（一处事实一个家）；常驻面（GUIDANCE / 工具 schema）仍一个 config 字段都不加。 |

@@ -270,6 +270,43 @@ impl Store {
         self.config_warnings = config_warnings;
     }
 
+    /// 把若干 `键=值` 写进 `.dk/config.json` 的 `limits` 段：读现有对象、只覆盖给定键、
+    /// 保留其它键，漂亮打印后落盘。`pairs` 由 CLI 校验为合法键与非负整数。
+    /// 写完请调用方 `reload_config()` 让新阈值立即生效。坏 JSON 不静默覆盖——
+    /// 报错让人先修，免得把用户手写的别的内容冲掉。
+    pub fn set_limits(&self, pairs: &[(&str, usize)]) -> Result<()> {
+        let path = self.dir.join("config.json");
+        let mut root: serde_json::Value = if path.exists() {
+            let text =
+                fs::read_to_string(&path).with_context(|| format!("读 {} 失败", path.display()))?;
+            serde_json::from_str(&text).with_context(|| {
+                format!(
+                    "{} 不是合法 JSON，先修好或删掉它再用 `dk config` 设值",
+                    path.display()
+                )
+            })?
+        } else {
+            serde_json::json!({})
+        };
+        let obj = root
+            .as_object_mut()
+            .with_context(|| format!("{} 顶层必须是对象", path.display()))?;
+        let limits = obj.entry("limits").or_insert_with(|| serde_json::json!({}));
+        if !limits.is_object() {
+            *limits = serde_json::json!({});
+        }
+        let lmap = limits.as_object_mut().unwrap();
+        for (k, v) in pairs {
+            lmap.insert((*k).to_string(), serde_json::json!(v));
+        }
+        fs::create_dir_all(&self.dir)
+            .with_context(|| format!("建目录 {} 失败", self.dir.display()))?;
+        let mut text = serde_json::to_string_pretty(&root)?;
+        text.push('\n');
+        fs::write(&path, text).with_context(|| format!("写 {} 失败", path.display()))?;
+        Ok(())
+    }
+
     /// `dk config` 的完整输出：模式说明 + 本仓生效阈值 + 配置问题。
     /// 这是「按需可查的那一处」——常驻提示（GUIDANCE / 工具描述）都不放这些参数。
     pub fn config_report(&self) -> String {
@@ -924,6 +961,32 @@ mod tests {
         s.reload_config();
         assert_eq!(s.limits().a, 99);
         assert!(s.config_warnings().is_empty());
+    }
+
+    /// `dk config 键=值` 的写回：读现有对象、只覆盖给定键、保留其它键（含未知顶层键），
+    /// 落盘后 reload 生效；坏 JSON 不静默覆盖，报错让人先修。
+    #[test]
+    fn set_limits_merges_and_refuses_bad_json() {
+        let root = tmp("store_set_limits");
+        fs::create_dir_all(root.join(".dk")).unwrap();
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"note":"keep","limits":{"s":111}}"#,
+        )
+        .unwrap();
+        let mut s = Store::open(&root).unwrap();
+        s.set_limits(&[("a", 450), ("total", 1000)]).unwrap();
+        let txt = fs::read_to_string(root.join(".dk/config.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
+        assert_eq!(v["limits"]["a"], 450);
+        assert_eq!(v["limits"]["total"], 1000);
+        assert_eq!(v["limits"]["s"], 111, "未指定的旧键应保留");
+        assert_eq!(v["note"], "keep", "其它顶层键应保留");
+        s.reload_config();
+        assert_eq!(s.limits().a, 450);
+        // 坏 JSON：报错而不是把用户别的内容冲掉
+        fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
+        assert!(s.set_limits(&[("a", 1)]).is_err(), "坏 JSON 应报错不覆盖");
     }
 
     /// R 里写成库外路径时只给 warning、不拒收；但「库外」必须真被认出来——
