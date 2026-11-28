@@ -5,9 +5,10 @@
 
 use crate::card::Card;
 use crate::ignore_rules::Rules;
+use crate::managed;
 use crate::store::Store;
 use crate::sweep;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -165,8 +166,10 @@ pub fn run(store: &Store) -> Result<Report> {
         }
         for r in card.r_paths() {
             // 只校验 code: 路径；database:// 是外部命名空间，本地无法判定。
+            // 用 exists_in_repo 而不是裸 exists()：后者对目录、绝对路径、仓库外文件都返回 true，
+            // 于是一条指向库外的 code: 反而被当成「没问题」放过（与 dk_put 的 R 硬门同一口径）。
             if let Some(p) = r.strip_prefix("code:") {
-                if !root.join(p.trim()).exists() {
+                if !managed::exists_in_repo(root, p.trim()) {
                     rep.bad_r.push(format!("{rel} -> {}", p.trim()));
                 }
             }
@@ -259,7 +262,13 @@ pub struct RepairReport {
 /// 调用方需已持有写锁（CLI 的 Check --fix 会先 Lock::acquire）。
 pub fn repair(store: &Store) -> Result<RepairReport> {
     let path = store.index_file();
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
+    // 索引还没建（首次 init 后、第一次 put 前）是正常的空索引；但读失败不能静默当空，
+    // 否则权限 / 编码问题会被当成「没有坏行」悄悄放过。
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
     let mut out_lines: Vec<String> = Vec::new();
     let mut rep = RepairReport::default();
     for (i, line) in raw.lines().enumerate() {
@@ -292,6 +301,11 @@ pub fn repair(store: &Store) -> Result<RepairReport> {
         text.push('\n');
         let tmp = path.with_extension("txt.tmp");
         std::fs::write(&tmp, text)?;
+        // 落盘后 fsync 再 rename：与 store.put 的原子写同口径，断电不会留下空 / 半截索引。
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&tmp)?
+            .sync_all()?;
         std::fs::rename(&tmp, &path)?;
     }
     Ok(rep)
@@ -300,7 +314,7 @@ pub fn repair(store: &Store) -> Result<RepairReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{Limits, PutEntry, PutOpts};
+    use crate::store::{PutEntry, PutOpts};
     use std::fs;
     use std::path::PathBuf;
 
@@ -332,12 +346,8 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
         let r = run(&s).unwrap();
         assert!(r.is_clean(), "{:?}", r);
         assert_eq!(r.managed, 1);
@@ -350,12 +360,8 @@ mod tests {
         fs::write(root.join("src/b.rs"), "fn b(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
         fs::write(root.join("src/a.rs"), "fn a(){2}").unwrap();
         let r = run(&s).unwrap();
         assert_eq!(r.stale, vec!["src/a.rs".to_string()]);
@@ -369,12 +375,8 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
 
         // 没有块：报 missing，但体检依然干净——缺块不该让老仓库突然变脏。
         let r = run(&s).unwrap();
@@ -384,12 +386,8 @@ mod tests {
 
         // 写入块并给自己建卡：present，摘要不再提块。
         crate::agents::upsert(&root).unwrap();
-        s.put(
-            &[entry("AGENTS.md", "工作区声明")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("AGENTS.md", "工作区声明")], PutOpts::default())
+            .unwrap();
         let r = run(&s).unwrap();
         assert_eq!(r.agents_block, "present");
         assert!(r.is_clean(), "{:?}", r);
@@ -412,12 +410,8 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
         let p = s.index_file();
         let t = fs::read_to_string(&p).unwrap().replace("F:甲", "F:乙");
         fs::write(&p, t).unwrap();
@@ -433,12 +427,8 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
         let p = s.index_file();
         let t = fs::read_to_string(&p).unwrap().replace("F:甲", "F:乙");
         fs::write(&p, t).unwrap();
@@ -460,12 +450,8 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(
-            &[entry("src/a.rs", "甲")],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", "甲")], PutOpts::default())
+            .unwrap();
         // 既手改字段、又让源码内容变了。
         let p = s.index_file();
         let t = fs::read_to_string(&p).unwrap().replace("F:甲", "F:乙");
@@ -487,12 +473,8 @@ mod tests {
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
         let long = "x".repeat(201);
-        s.put(
-            &[entry("src/a.rs", &long)],
-            &Limits::default(),
-            PutOpts::default(),
-        )
-        .unwrap();
+        s.put(&[entry("src/a.rs", &long)], PutOpts::default())
+            .unwrap();
         let r = run(&s).unwrap();
         assert!(
             r.soft_warnings.iter().any(|w| w.contains("F 超过")),
@@ -532,5 +514,44 @@ mod tests {
         fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
         let s2 = Store::open(&root).unwrap();
         assert_eq!(s2.limits().a, 150);
+    }
+
+    /// 坏 R 必须按「库内且是文件」判：指向目录 / 不存在的 code: 要报坏 R，
+    /// 而指向真实文件的 code: 不能误报（旧 root.join(p).exists() 会把目录也放过）。
+    #[test]
+    fn bad_r_flags_dirs_and_missing_but_not_real_files() {
+        let root = tmp("check_bad_r");
+        fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
+        fs::write(root.join("src/b.rs"), "fn b(){}").unwrap();
+        fs::create_dir_all(root.join("src/sub")).unwrap();
+        let s = Store::open(&root).unwrap();
+        s.ensure_layout().unwrap();
+        let src = fs::read(root.join("src/a.rs")).unwrap();
+        let card = Card {
+            path: "src/a.rs".into(),
+            src_hash: crate::card::short_hash(&src),
+            tags: None,
+            f: "甲".into(),
+            r: "code:src/b.rs, code:src/sub, code:src/nope.rs".into(),
+            a: "-".into(),
+            s: "-".into(),
+        };
+        fs::write(s.index_file(), format!("{}\n", card.render())).unwrap();
+        let rep = run(&s).unwrap();
+        assert!(
+            rep.bad_r.iter().any(|x| x.contains("src/sub")),
+            "{:?}",
+            rep.bad_r
+        );
+        assert!(
+            rep.bad_r.iter().any(|x| x.contains("src/nope.rs")),
+            "{:?}",
+            rep.bad_r
+        );
+        assert!(
+            !rep.bad_r.iter().any(|x| x.contains("src/b.rs")),
+            "{:?}",
+            rep.bad_r
+        );
     }
 }

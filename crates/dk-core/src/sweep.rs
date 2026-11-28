@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 /// 超过此大小的文件不进索引（SPEC §2.2）。生成物与大二进制的主力都在这里。
@@ -130,8 +131,14 @@ pub fn sweep(store: &Store, limit: usize) -> Result<SweepBatch> {
 fn probe(root: &Path, rel: &str) -> SweepItem {
     let mut flags = Vec::new();
     let bytes = fs::metadata(root.join(rel)).map(|m| m.len()).unwrap_or(0);
-    let head = fs::read(root.join(rel))
-        .map(|b| b[..b.len().min(SNIFF_BYTES as usize)].to_vec())
+    // 只读前 SNIFF_BYTES 判特征：原来 fs::read 把整个大文件读进来再截断，
+    // 与「读前这么多字节就够判特征了」这条注释正好相反。
+    let head = fs::File::open(root.join(rel))
+        .and_then(|f| {
+            let mut buf = Vec::new();
+            f.take(SNIFF_BYTES).read_to_end(&mut buf)?;
+            Ok(buf)
+        })
         .unwrap_or_default();
     let text = String::from_utf8_lossy(&head).to_string();
     let mut lines = 0usize;

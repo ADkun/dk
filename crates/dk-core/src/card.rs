@@ -162,14 +162,18 @@ impl Card {
             let trimmed = chunk.trim_start();
             let mut tag = None;
             if trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':' {
-                let c = trimmed.chars().next().unwrap().to_ascii_uppercase();
-                if FIELDS.contains(&c) {
-                    tag = Some(c);
+                if let Some(first) = trimmed.chars().next() {
+                    let c = first.to_ascii_uppercase();
+                    if FIELDS.contains(&c) {
+                        tag = Some(c);
+                    }
                 }
             }
             match tag {
                 Some(c) => {
-                    let idx = FIELDS.iter().position(|x| *x == c).unwrap();
+                    let Some(idx) = FIELDS.iter().position(|x| *x == c) else {
+                        return Err(ParseError::FieldOrder(c));
+                    };
                     if i == 0 && c != 'F' {
                         return Err(ParseError::MissingFirstField);
                     }
@@ -182,7 +186,9 @@ impl Card {
                 }
                 None => match cur {
                     Some(c) => {
-                        let idx = FIELDS.iter().position(|x| *x == c).unwrap();
+                        let Some(idx) = FIELDS.iter().position(|x| *x == c) else {
+                            return Err(ParseError::FieldOrder(c));
+                        };
                         buf[idx].push_str(" | ");
                         buf[idx].push_str(chunk);
                     }
@@ -194,15 +200,16 @@ impl Card {
             return Err(ParseError::MissingFirstField);
         }
 
+        // buf 到这里已无用，直接移走每个字段，别再 clone 一遍。
         let dash = |s: String| if s.is_empty() { "-".to_string() } else { s };
         Ok(Card {
             path: path.to_string(),
             src_hash,
             tags,
-            f: dash(buf[0].clone()),
-            r: dash(buf[1].clone()),
-            a: dash(buf[2].clone()),
-            s: dash(buf[3].clone()),
+            f: dash(std::mem::take(&mut buf[0])),
+            r: dash(std::mem::take(&mut buf[1])),
+            a: dash(std::mem::take(&mut buf[2])),
+            s: dash(std::mem::take(&mut buf[3])),
         })
     }
 

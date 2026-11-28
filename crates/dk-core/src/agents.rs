@@ -247,8 +247,11 @@ fn unsafe_tail(content: &str) -> Option<&'static str> {
 /// 同目录临时文件 + rename：写到一半崩掉也不会留下半截 AGENTS.md。
 fn write_atomic(file: &Path, text: &str) -> Result<()> {
     let dir = file.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(".{FILE}.dk-tmp"));
+    // 临时名带 pid：两个进程同时对同一个 AGENTS.md 跑 dk init 时，固定名会互相踩掉半截文件。
+    let tmp = dir.join(format!(".{FILE}.{}.dk-tmp", std::process::id()));
     fs::write(&tmp, text).with_context(|| format!("write {}", tmp.display()))?;
+    // 先 fsync 内容再 rename：rename 是原子的，但内容还在页缓存时断电会留下空文件。
+    fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
     if let Err(e) = fs::rename(&tmp, file) {
         let _ = fs::remove_file(&tmp);
         return Err(e).with_context(|| format!("rename {} -> {}", tmp.display(), file.display()));

@@ -271,7 +271,6 @@ fn map(store: &Store, args: &Value) -> Result<Value> {
         return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
     }
     let (cards, _) = store.load()?;
-    let idx = Index::build(&cards);
     let level = opt_str(args, "level")?
         .unwrap_or_else(|| "l2".to_string())
         .to_lowercase();
@@ -426,6 +425,9 @@ fn map(store: &Store, args: &Value) -> Result<Value> {
     if k == 0 {
         bail!("k 是返回张数，至少 1（收到 0）：想知道有没有命中看 confidence 与 matched");
     }
+    // 只有真正要检索时才建倒排索引：paths / dir / tree 三种模式根本用不到它，
+    // 先建一次全卡分词是纯浪费（大仓库上尤其明显）。
+    let idx = Index::build(&cards);
     let hits = idx.retrieve(&q, &task, k, SPREAD);
     let terms = Index::query_terms(&q);
     let span = idx.span(&terms);
@@ -638,7 +640,6 @@ fn get(store: &Store, args: &Value) -> Result<Value> {
         bail!("需要 paths：仓库相对路径的字符串数组，例如 [\"src/store.rs\"]");
     }
     let (cards, _) = store.load()?;
-    let idx = Index::build(&cards);
     let mut out = Vec::new();
     for w in want {
         let w = repo_file(store.root(), "paths", &w)?;
@@ -651,11 +652,14 @@ fn get(store: &Store, args: &Value) -> Result<Value> {
             }
             Some(i) => {
                 let c = &cards[i];
-                let mut sib: Vec<Value> = idx
-                    .siblings(i)
-                    .into_iter()
+                // 同目录兄弟：直接在卡片数组里按父目录过滤，不必为了一次 get 建整份倒排索引。
+                let dir = parent_dir(&c.path);
+                let mut sib: Vec<Value> = cards
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, cc)| *j != i && parent_dir(&cc.path) == dir)
                     .take(SPREAD)
-                    .map(|j| json!({"path": cards[j].path, "F": cards[j].f}))
+                    .map(|(_, cc)| json!({"path": cc.path, "F": cc.f}))
                     .collect();
                 sib.sort_by_key(|v| v["path"].as_str().unwrap_or("").to_string());
                 out.push(json!({
@@ -701,7 +705,7 @@ fn put(store: &Store, args: &Value) -> Result<Value> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
     };
-    let rep = store.put(&entries, store.limits(), opts)?;
+    let rep = store.put(&entries, opts)?;
     let cov = coverage(store)?;
     Ok(json!({
         "added": rep.added,

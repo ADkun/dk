@@ -19,6 +19,8 @@ pub struct Index<'a> {
     tf: Vec<HashMap<String, u32>>,
     dl: Vec<usize>,
     df: HashMap<String, u32>,
+    /// 倒排表：词 -> [(卡片下标, 词频)]。BM25 每个查询词只碰含它的卡。
+    postings: HashMap<String, Vec<(usize, u32)>>,
     avgdl: f64,
     /// R 图入度：被多少条卡引用。免费得来的「重要度」，替代人写 C 值。
     in_degree: Vec<u32>,
@@ -48,15 +50,17 @@ impl<'a> Index<'a> {
         let mut tf = Vec::with_capacity(cards.len());
         let mut dl = Vec::with_capacity(cards.len());
         let mut df: HashMap<String, u32> = HashMap::new();
-        for c in cards {
+        let mut postings: HashMap<String, Vec<(usize, u32)>> = HashMap::new();
+        for (i, c) in cards.iter().enumerate() {
             let text = format!("{} {} {} {} {}", c.path, c.f, c.r, c.a, c.s);
             let toks = tokenize(&text);
             let mut m: HashMap<String, u32> = HashMap::new();
             for t in &toks {
                 *m.entry(t.clone()).or_insert(0) += 1;
             }
-            for k in m.keys() {
+            for (k, &f) in &m {
                 *df.entry(k.clone()).or_insert(0) += 1;
+                postings.entry(k.clone()).or_default().push((i, f));
             }
             dl.push(toks.len().max(1));
             tf.push(m);
@@ -80,6 +84,7 @@ impl<'a> Index<'a> {
             tf,
             dl,
             df,
+            postings,
             avgdl: avgdl.max(1.0),
             in_degree,
         }
@@ -148,8 +153,10 @@ impl<'a> Index<'a> {
         for t in &q {
             let Some(&d) = self.df.get(t) else { continue };
             let idf = ((n - d as f64 + 0.5) / (d as f64 + 0.5) + 1.0).ln();
-            for (i, m) in self.tf.iter().enumerate() {
-                let Some(&f) = m.get(t) else { continue };
+            let Some(plist) = self.postings.get(t) else {
+                continue;
+            };
+            for &(i, f) in plist {
                 let f = f as f64;
                 let denom = f + K1 * (1.0 - B + B * self.dl[i] as f64 / self.avgdl);
                 scores[i] += idf * f * (K1 + 1.0) / denom;
@@ -185,7 +192,7 @@ impl<'a> Index<'a> {
         if spread == 0 || hits.is_empty() {
             return hits;
         }
-        let mut have: HashMap<usize, ()> = hits.iter().map(|h| (h.idx, ())).collect();
+        let mut have: HashSet<usize> = hits.iter().map(|h| h.idx).collect();
         let pos: HashMap<&str, usize> = self
             .cards
             .iter()
@@ -194,7 +201,7 @@ impl<'a> Index<'a> {
             .collect();
         // R 是双向邻接：命中卡指向谁，以及谁指向命中卡
         let mut neighbours: Vec<usize> = Vec::new();
-        for h in hits.clone() {
+        for h in &hits {
             for r in self.cards[h.idx].r_paths() {
                 if let Some(&j) = pos.get(r) {
                     neighbours.push(j);
@@ -202,7 +209,7 @@ impl<'a> Index<'a> {
             }
         }
         for (i, c) in self.cards.iter().enumerate() {
-            if have.contains_key(&i) {
+            if have.contains(&i) {
                 continue;
             }
             if c.r_paths()
@@ -212,14 +219,18 @@ impl<'a> Index<'a> {
                 neighbours.push(i);
             }
         }
+        // 按入度降序（重要度），同一张卡只留一次：原来的 dedup() 只去相邻重复，
+        // 排序后若有别的卡插在中间就去不干净，白白占掉扩散名额。
         neighbours.sort_by_key(|&i| std::cmp::Reverse(self.in_degree[i]));
-        neighbours.dedup();
+        let mut seen_n = HashSet::new();
+        neighbours.retain(|&i| seen_n.insert(i));
+        // 扩散分是「命中最高分的一半」，与是哪张邻居无关：算一次即可。
+        let base = hits.iter().map(|h| h.score).fold(0.0f64, f64::max);
         for j in neighbours.into_iter().take(spread) {
-            if have.contains_key(&j) {
+            if have.contains(&j) {
                 continue;
             }
-            have.insert(j, ());
-            let base = hits.iter().map(|h| h.score).fold(0.0f64, f64::max);
+            have.insert(j);
             hits.push(Hit {
                 idx: j,
                 score: base * 0.5,
@@ -338,6 +349,30 @@ mod tests {
         assert!(hits
             .iter()
             .any(|h| cards[h.idx].path == "b.rs" && h.why == "spread"));
+    }
+
+    #[test]
+    fn spread_dedupes_non_adjacent_neighbours() {
+        // 命中 a、b，二者都指向 c（与 d 入度相同，排序后 c 的两次会隔着 d 不相邻），
+        // 旧 dedup() 只去相邻重复 → c 白占一个 spread 名额、e 反而挤不进来。
+        let cards = vec![
+            card("a.rs", "alpha", "c.rs,d.rs"),
+            card("b.rs", "alpha", "c.rs,e.rs"),
+            card("c.rs", "cc", "-"),
+            card("d.rs", "dd", "-"),
+            card("e.rs", "ee", "-"),
+            card("f.rs", "ff", "d.rs"), // 让 d 的入度也到 2，和 c 相同
+        ];
+        let idx = Index::build(&cards);
+        let hits = idx.retrieve("alpha", "alpha", 5, 3);
+        assert!(
+            hits.iter()
+                .any(|h| cards[h.idx].path == "e.rs" && h.why == "spread"),
+            "去重应让 c/d/e 都进 spread：{:?}",
+            hits.iter()
+                .map(|h| cards[h.idx].path.clone())
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

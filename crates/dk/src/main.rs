@@ -123,9 +123,15 @@ fn run() -> Result<()> {
         }
         Cmd::Check { json: as_json, fix } => {
             serve::require_repo(&store)?;
-            if fix {
+            // --fix 的写锁罩住「修复 + 随后的体检」整段：只在 repair 内持有、之后无锁跑
+            // check::run，两步之间被别人的写入插进来，刚报的结论就不是这个仓库的现状了。
+            let _fix_lock = if fix {
                 store.ensure_layout()?;
-                let _lock = Lock::acquire(store.dir(), Duration::from_secs(30))?;
+                Some(Lock::acquire(store.dir(), Duration::from_secs(30))?)
+            } else {
+                None
+            };
+            if fix {
                 let rr = check::repair(&store)?;
                 println!("修复 {} 行，未修复 {} 行", rr.repaired, rr.unrepaired);
                 for d in rr.details.iter().take(50) {
@@ -170,6 +176,8 @@ fn run() -> Result<()> {
                     }
                 }
             }
+            // 先放锁再 exit：std::process::exit 不跑析构，带着锁退会留下一个陈旧 lock 文件。
+            drop(_fix_lock);
             if !r.is_clean() {
                 std::process::exit(1);
             }
@@ -208,7 +216,7 @@ fn run() -> Result<()> {
             store.ensure_layout()?;
             let _lock = Lock::acquire(store.dir(), Duration::from_secs(30))?;
             let opts = dk_core::store::PutOpts { drop_bad, dry_run };
-            let rep = store.put(&entries, store.limits(), opts)?;
+            let rep = store.put(&entries, opts)?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
             if dry_run {
                 eprintln!("dry_run：以上仅为预览，未写入索引（去掉 --dry-run 才落盘）");

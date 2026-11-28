@@ -276,7 +276,7 @@ dk check                                   # whether this repo's index is consis
 
 Releasing, CI, and "what to sync when you change things" all live in [MAINTAINING.md](MAINTAINING.md) — the single maintenance manual; this page doesn't write a second copy, because two copies always drift.
 
-Early-stage (v0.3.7): the interface is stable, details still move. Sections marked M4 in the spec are **unimplemented design** — don't treat them as current; documenting an unimplemented feature is more dangerous than not documenting it.
+Early-stage (v0.3.9): the interface is stable, details still move. Sections marked M4 in the spec are **unimplemented design** — don't treat them as current; documenting an unimplemented feature is more dangerous than not documenting it.
 
 ## License
 

@@ -296,7 +296,7 @@ impl Store {
     }
 
     /// 写卡。语义：传了的字段覆盖，没传的保留；新路径补全创建。
-    pub fn put(&self, entries: &[PutEntry], limits: &Limits, opts: PutOpts) -> Result<PutReport> {
+    pub fn put(&self, entries: &[PutEntry], opts: PutOpts) -> Result<PutReport> {
         if entries.is_empty() {
             bail!("entries 不能为空");
         }
@@ -556,7 +556,7 @@ impl Store {
             .collect();
         for p in &touched {
             if let Some(c) = map.get(p) {
-                report.warnings.extend(soft_gate(c, limits));
+                report.warnings.extend(soft_gate(c, &self.limits));
             }
         }
         let mut out = String::new();
@@ -691,6 +691,8 @@ pub fn soft_gate(c: &Card, l: &Limits) -> Vec<String> {
 /// 第二个进程就会误判持有者已死并接管，然后双方 CAS 撞车。
 pub struct Lock {
     path: PathBuf,
+    /// 本进程写进锁文件的唯一令牌（pid + 纳秒）。Drop 时比对：只删自己创建的锁。
+    token: String,
     stop: Arc<AtomicBool>,
 }
 
@@ -701,10 +703,21 @@ impl Lock {
         loop {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut f) => {
-                    let _ = write!(f, "{}", std::process::id());
+                    // 令牌唯一标识「这一次加锁」：心跳停顿被别人接管后，本进程结束时
+                    // 绝不能把接管者的锁删掉（那会让第三个进程同时进来）。
+                    let token = format!(
+                        "{}-{}",
+                        std::process::id(),
+                        SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos())
+                            .unwrap_or(0)
+                    );
+                    let _ = write!(f, "{token}");
                     let _ = f.sync_all();
                     let stop = Arc::new(AtomicBool::new(false));
                     let hb_path = path.clone();
+                    let hb_token = token.clone();
                     let hb_stop = Arc::clone(&stop);
                     std::thread::spawn(move || loop {
                         // 每 10 s 摸一次 mtime；stop 置位后 250 ms 内退出。
@@ -714,25 +727,40 @@ impl Lock {
                             }
                             std::thread::sleep(Duration::from_millis(250));
                         }
-                        if let Ok(f) = OpenOptions::new().write(true).open(&hb_path) {
-                            if hb_stop.load(Ordering::Relaxed) {
-                                return;
+                        // 只刷新「还是自己的」锁：被接管后（内容已换成别人的 token）立即停手，
+                        // 免得僵尸心跳把别人的锁一直焐热、让它永不过期。
+                        match fs::read_to_string(&hb_path) {
+                            Ok(cur) if cur.trim() == hb_token => {
+                                if let Ok(f) = OpenOptions::new().write(true).open(&hb_path) {
+                                    if hb_stop.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    let _ = f.set_modified(SystemTime::now());
+                                }
                             }
-                            let _ = f.set_modified(SystemTime::now());
+                            Ok(_) => return,
+                            // 读不到（可能正被重建）：这一拍跳过，不误判。
+                            Err(_) => {}
                         }
                     });
-                    return Ok(Self { path, stop });
+                    return Ok(Self { path, token, stop });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     // 陈旧锁：mtime 超过 60s 视为持有者已死，接管。
-                    let stale = fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .map(|d| d > LOCK_STALE)
-                        .unwrap_or(false);
-                    if stale {
-                        let _ = fs::remove_file(&path);
+                    let stale_of = |p: &Path| {
+                        fs::metadata(p)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .map(|d| d > LOCK_STALE)
+                            .unwrap_or(false)
+                    };
+                    if stale_of(&path) {
+                        // 两次 stat 之间若持有者刷新了 mtime，第二次会返回 false 而不删——缩小窗口。
+                        // 真正的原子性靠下面的 create_new；mtime 判活本身有 TOCTOU，本地单用户下可接受。
+                        if stale_of(&path) {
+                            let _ = fs::remove_file(&path);
+                        }
                         continue;
                     }
                     if start.elapsed().unwrap_or_default() > timeout {
@@ -749,7 +777,13 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = fs::remove_file(&self.path);
+        // 只删自己写的锁：心跳停顿被别人接管后，此文件已是别人的令牌，
+        // 无条件 remove_file 会把别人的互斥一起删掉（三方同时进临界区）。
+        if let Ok(cur) = fs::read_to_string(&self.path) {
+            if cur.trim() == self.token {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
     }
 }
 
@@ -775,7 +809,6 @@ mod tests {
         fs::write(root.join("src/b.rs"), "fn b(){}\n").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        let limits = Limits::default();
         let put = |r: &str| {
             s.put(
                 &[PutEntry {
@@ -788,7 +821,6 @@ mod tests {
                     skip: false,
                     ..Default::default()
                 }],
-                &limits,
                 PutOpts {
                     drop_bad: false,
                     ..Default::default()
@@ -842,7 +874,6 @@ mod tests {
                     skip: false,
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -859,7 +890,6 @@ mod tests {
                 skip: false,
                 ..Default::default()
             }],
-            &Limits::default(),
             PutOpts::default(),
         )
         .unwrap();
@@ -887,7 +917,6 @@ mod tests {
                 skip: false,
                 ..Default::default()
             }],
-            &Limits::default(),
             PutOpts::default(),
         )
         .unwrap();
@@ -903,7 +932,6 @@ mod tests {
                     skip: true,
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -930,7 +958,6 @@ mod tests {
                     skip: false,
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -946,6 +973,23 @@ mod tests {
         let _a = Lock::acquire(s.dir(), Duration::from_millis(50)).unwrap();
         let b = Lock::acquire(s.dir(), Duration::from_millis(50));
         assert!(b.is_err());
+    }
+
+    /// Drop 不能删掉「已被别人接管」的锁：心跳停顿 >60s 被接管后，原持有者结束时
+    /// 无脑 remove_file 会把接管者的锁删掉，第三个进程随即也能进临界区。
+    #[test]
+    fn drop_leaves_a_lock_that_was_taken_over() {
+        let root = tmp("store_lock_takeover");
+        let s = Store::open(&root).unwrap();
+        s.ensure_layout().unwrap();
+        let a = Lock::acquire(s.dir(), Duration::from_millis(50)).unwrap();
+        // 模拟 B 接管：把锁文件内容换成别人的令牌。
+        fs::write(s.dir().join("lock"), "someone-else-token").unwrap();
+        drop(a);
+        assert!(
+            s.dir().join("lock").exists(),
+            "A 结束时不该删掉已被接管的锁"
+        );
     }
 
     fn entry(path: &str) -> PutEntry {
@@ -979,7 +1023,6 @@ mod tests {
                     entry("src/missing.rs"),
                     entry("src/a.rs"),
                 ],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -999,7 +1042,7 @@ mod tests {
         s.ensure_layout().unwrap();
         let mut e = entry("src/a.rs");
         e.r = Some("code:src/nope.rs".into());
-        let rep = s.put(&[e], &Limits::default(), PutOpts::default()).unwrap();
+        let rep = s.put(&[e], PutOpts::default()).unwrap();
         assert_eq!(rep.rejected.len(), 1);
         assert!(s.load().unwrap().0.is_empty());
     }
@@ -1014,9 +1057,7 @@ mod tests {
         one.f = Some("一".into());
         let mut two = entry("src/a.rs");
         two.f = Some("二".into());
-        let rep = s
-            .put(&[one, two], &Limits::default(), PutOpts::default())
-            .unwrap();
+        let rep = s.put(&[one, two], PutOpts::default()).unwrap();
         assert_eq!(rep.added.len(), 1);
         assert_eq!(rep.updated.len(), 1);
         assert!(rep.warnings.iter().any(|w| w.contains("同批出现多次")));
@@ -1031,7 +1072,7 @@ mod tests {
         // 字段里出现「 | R:」会被行解析当成新字段起点：写进去就是永久坏行。
         let mut e = entry("src/a.rs");
         e.f = Some("甲 | R:乙".into());
-        let rep = s.put(&[e], &Limits::default(), PutOpts::default()).unwrap();
+        let rep = s.put(&[e], PutOpts::default()).unwrap();
         assert_eq!(rep.rejected.len(), 1, "{:?}", rep.rejected);
         assert!(rep.added.is_empty());
         assert!(s.load().unwrap().0.is_empty());
@@ -1045,13 +1086,10 @@ mod tests {
         std::fs::write(s.root().join("src/a.rs"), "fn a() {}\n").unwrap();
         let mut good = entry("src/a.rs");
         good.f = Some("甲".into());
-        s.put(&[good], &Limits::default(), PutOpts::default())
-            .unwrap();
+        s.put(&[good], PutOpts::default()).unwrap();
         let mut bad = entry("src/a.rs");
         bad.f = Some("甲\n乙".into());
-        let rep = s
-            .put(&[bad], &Limits::default(), PutOpts::default())
-            .unwrap();
+        let rep = s.put(&[bad], PutOpts::default()).unwrap();
         assert_eq!(rep.rejected.len(), 1);
         let (cards, errs) = s.load().unwrap();
         assert!(errs.is_empty(), "{errs:?}");
@@ -1064,8 +1102,7 @@ mod tests {
         fs::write(root.join("src/a.rs"), "x\n").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(&[entry("src/a.rs")], &Limits::default(), PutOpts::default())
-            .unwrap();
+        s.put(&[entry("src/a.rs")], PutOpts::default()).unwrap();
         // 往索引里塞一个非 UTF-8 字节：读不能崩，坏行要能被看见、也能被清掉。
         let mut raw = fs::read(s.index_file()).unwrap();
         raw.extend_from_slice(b"\xff\xfe bad\n");
@@ -1076,7 +1113,6 @@ mod tests {
         let rep = s
             .put(
                 &[entry("src/a.rs")],
-                &Limits::default(),
                 PutOpts {
                     drop_bad: true,
                     ..Default::default()
@@ -1095,8 +1131,7 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}\n").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(&[entry("src/a.rs")], &Limits::default(), PutOpts::default())
-            .unwrap();
+        s.put(&[entry("src/a.rs")], PutOpts::default()).unwrap();
         assert_eq!(s.load().unwrap().0.len(), 1);
         let rep = s
             .put(
@@ -1105,7 +1140,6 @@ mod tests {
                     remove: true,
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -1143,7 +1177,6 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            &Limits::default(),
             PutOpts::default(),
         )
         .unwrap();
@@ -1155,7 +1188,6 @@ mod tests {
                     from: Some("src/a.rs".into()),
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts::default(),
             )
             .unwrap();
@@ -1182,8 +1214,7 @@ mod tests {
         fs::write(root.join("src/b.rs"), "fn b(){}\n").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(&[entry("src/a.rs")], &Limits::default(), PutOpts::default())
-            .unwrap();
+        s.put(&[entry("src/a.rs")], PutOpts::default()).unwrap();
         let before = fs::read(s.index_file()).unwrap();
         let rep = s
             .put(
@@ -1192,7 +1223,6 @@ mod tests {
                     f: Some("乙".into()),
                     ..Default::default()
                 }],
-                &Limits::default(),
                 PutOpts {
                     dry_run: true,
                     ..Default::default()
@@ -1212,8 +1242,7 @@ mod tests {
         fs::write(root.join("src/a.rs"), "fn a(){}\n").unwrap();
         let s = Store::open(&root).unwrap();
         s.ensure_layout().unwrap();
-        s.put(&[entry("src/a.rs")], &Limits::default(), PutOpts::default())
-            .unwrap();
+        s.put(&[entry("src/a.rs")], PutOpts::default()).unwrap();
         let raw = fs::read_to_string(s.index_file()).unwrap();
         assert!(raw.contains(HEADER_NOTE), "索引头应含提醒：{raw}");
     }
