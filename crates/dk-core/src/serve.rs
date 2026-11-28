@@ -7,7 +7,7 @@ use crate::agents;
 use crate::card::Card;
 use crate::check;
 use crate::search::{parent_dir, Index};
-use crate::store::{Limits, PutEntry, Store};
+use crate::store::{PutEntry, Store};
 use crate::sweep;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -701,7 +701,7 @@ fn put(store: &Store, args: &Value) -> Result<Value> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
     };
-    let rep = store.put(&entries, &Limits::default(), opts)?;
+    let rep = store.put(&entries, store.limits(), opts)?;
     let cov = coverage(store)?;
     Ok(json!({
         "added": rep.added,
@@ -728,7 +728,7 @@ fn sweep_tool(store: &Store, args: &Value) -> Result<Value> {
     if !store.is_initialized() {
         return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
     }
-    let limit = arg_usize(args, "limit", Limits::default().sweep_batch)?;
+    let limit = arg_usize(args, "limit", store.limits().sweep_batch)?;
     let b = sweep::sweep(store, limit)?;
     Ok(json!({
         "total": b.total,

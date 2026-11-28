@@ -90,7 +90,8 @@ pub struct PutOpts {
     pub dry_run: bool,
 }
 
-/// 软门默认值（SPEC §8）。
+/// 软门默认值（SPEC §8）。可从 `.dk/config.json` 的 `limits` 段覆盖。
+#[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub f: usize,
     pub a: usize,
@@ -113,16 +114,72 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// 读 `.dk/config.json` 的 `limits` 段覆盖默认值。文件缺失或解析失败一律静默退回默认——
+    /// 坏配置不能让 `dk check` 失败（与 ignore_rules 对坏模式的降级同一路数）。
+    fn from_config(dir: &Path) -> Limits {
+        let mut limits = Limits::default();
+        let Ok(text) = fs::read_to_string(dir.join("config.json")) else {
+            return limits;
+        };
+        let Ok(cfg) = serde_json::from_str::<ConfigFile>(&text) else {
+            return limits;
+        };
+        let Some(p) = cfg.limits else {
+            return limits;
+        };
+        if let Some(v) = p.f {
+            limits.f = v;
+        }
+        if let Some(v) = p.a {
+            limits.a = v;
+        }
+        if let Some(v) = p.s {
+            limits.s = v;
+        }
+        if let Some(v) = p.r_items {
+            limits.r_items = v;
+        }
+        if let Some(v) = p.total {
+            limits.total = v;
+        }
+        if let Some(v) = p.sweep_batch {
+            limits.sweep_batch = v;
+        }
+        limits
+    }
+}
+
+/// `.dk/config.json` 的顶层结构；现在只有 `limits` 一段有意义，整段可缺。
+#[derive(Deserialize, Default)]
+struct ConfigFile {
+    limits: Option<LimitsPatch>,
+}
+
+/// 软门阈值的覆盖项：都是 `Option`，未列出的项沿用默认值。
+#[derive(Deserialize, Default)]
+struct LimitsPatch {
+    f: Option<usize>,
+    a: Option<usize>,
+    s: Option<usize>,
+    r_items: Option<usize>,
+    total: Option<usize>,
+    sweep_batch: Option<usize>,
+}
+
 pub struct Store {
     root: PathBuf,
     dir: PathBuf,
+    /// 本仓生效的软门阈值（默认值被 `.dk/config.json` 覆盖后的结果）。
+    limits: Limits,
 }
 
 impl Store {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
         let dir = root.join(".dk");
-        Ok(Self { root, dir })
+        let limits = Limits::from_config(&dir);
+        Ok(Self { root, dir, limits })
     }
 
     pub fn root(&self) -> &Path {
@@ -131,6 +188,11 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// 本仓生效的软门阈值（`.dk/config.json` 覆盖后的结果）。
+    pub fn limits(&self) -> &Limits {
+        &self.limits
     }
 
     pub fn ignore_path(&self) -> PathBuf {

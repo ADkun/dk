@@ -67,6 +67,7 @@ impl Report {
                 self.cards as f64 * 100.0 / self.managed as f64
             }
         );
+        // 第一段：阻断项（进 is_clean 的那些），它们决定「一致」与否。
         for (label, n) in [
             ("过期", self.stale.len()),
             ("失联", self.missing.len()),
@@ -74,7 +75,6 @@ impl Report {
             ("坏 R", self.bad_r.len()),
             ("坏行", self.malformed.len()),
             ("可修复", self.repairable.len()),
-            ("软门", self.soft_warnings.len()),
             ("重复", self.duplicate.len()),
             (".dkignore 坏模式", self.ignore_warnings.len()),
         ] {
@@ -85,12 +85,26 @@ impl Report {
         if self.is_clean() {
             s.push_str(" | 一致");
         }
+        // 第二段：建议（不阻断）。软门与 AGENTS.md 块都不进 is_clean，绝不与上面的硬错并列——
+        // 否则会读出「软门 7 | 一致」这种自相矛盾。
+        let mut advisory: Vec<String> = Vec::new();
+        if !self.soft_warnings.is_empty() {
+            advisory.push(format!(
+                "软门 {} 条（只提示不阻断；.dk/config.json 可调阈值）",
+                self.soft_warnings.len()
+            ));
+        }
         match self.agents_block.as_str() {
-            "stale" => s.push_str(" | AGENTS.md 块是旧版（dk init 可重写）"),
-            "missing" => s.push_str(" | 无 AGENTS.md 受管块（dk init 可写入）"),
-            "broken" => s.push_str(" | AGENTS.md 的 dk 标记不成对（手工修好再 dk init）"),
-            "unreadable" => s.push_str(" | AGENTS.md 读不了（非 UTF-8，或它不是普通文件？）"),
+            "stale" => advisory.push("AGENTS.md 块是旧版（dk init 可重写）".into()),
+            "missing" => advisory.push("无 AGENTS.md 受管块（dk init 可写入）".into()),
+            "broken" => advisory.push("AGENTS.md 的 dk 标记不成对（手工修好再 dk init）".into()),
+            "unreadable" => {
+                advisory.push("AGENTS.md 读不了（非 UTF-8，或它不是普通文件？）".into())
+            }
             _ => {}
+        }
+        if !advisory.is_empty() {
+            s.push_str(&format!(" ｜ 建议（不阻断）：{}", advisory.join("；")));
         }
         s
     }
@@ -159,10 +173,10 @@ pub fn run(store: &Store) -> Result<Report> {
         }
     }
 
-    let limits = crate::store::Limits::default();
+    let limits = store.limits();
     for card in by_path.values() {
         rep.soft_warnings
-            .extend(crate::store::soft_gate(card, &limits));
+            .extend(crate::store::soft_gate(card, limits));
     }
 
     let mut uncarded = Vec::new();
@@ -486,5 +500,37 @@ mod tests {
             r.soft_warnings
         );
         assert!(r.is_clean(), "软门不该弄脏 is_clean：{:?}", r);
+        // 软门只出现在「建议（不阻断）」段，不与硬错并列、不破坏「一致」判定。
+        let sum = r.summary();
+        assert!(
+            sum.contains("建议（不阻断）") && sum.contains("软门 1 条"),
+            "{sum}"
+        );
+        assert!(sum.contains("一致"), "软门不应改变干净判定：{sum}");
+        assert!(!sum.contains("| 软门"), "软门不该混进阻断项列表：{sum}");
+    }
+
+    /// `.dk/config.json` 的 limits 覆盖：只覆盖列出的项，未列出的沿用默认；
+    /// 文件缺失或坏 JSON 一律静默退回默认，绝不让 check 因配置坏了而失败。
+    #[test]
+    fn config_overrides_limits_and_degrades_on_bad_file() {
+        let root = tmp("check_cfg");
+        fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
+        fs::create_dir_all(root.join(".dk")).unwrap();
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"limits":{"a":450,"sweep_batch":3}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.limits().a, 450);
+        assert_eq!(s.limits().sweep_batch, 3);
+        assert_eq!(s.limits().f, 200, "未列出的项沿用默认");
+        assert_eq!(s.limits().total, 800);
+
+        // 坏 JSON：静默降级默认。
+        fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
+        let s2 = Store::open(&root).unwrap();
+        assert_eq!(s2.limits().a, 150);
     }
 }

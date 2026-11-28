@@ -1,4 +1,4 @@
-# dk — 代码认知层（SPEC v0.3.7）
+# dk — 代码认知层（SPEC v0.3.8）
 
 > 一行一张卡，一次写入一次收获。**任意体量的项目，AOCI 级治理能力，零重建成本。**
 > Rust · 不依赖 git · 不依赖 harness · 单文件分发
@@ -89,7 +89,7 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 .dk/
   map.txt            # 主索引（当前唯一实现）
   map/<top>.txt      # 分片模式 —— M4 未实现
-  config.json        # 覆盖 §8 参数 —— M4 未实现，当前参数内置
+  config.json        # 覆盖 §8 软门参数（可选）—— 已实现
   lock               # O_EXCL 锁 + 心跳
 .dkignore            # 唯一的排除声明，语法同 .gitignore
 ```
@@ -234,7 +234,7 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 **写入前一次性过全部硬门（§8）**，任一项不过就整条拒收并写进 `rejected`——绝不「先写进去再让 check 报错」。一个普通文件名（`img/logo@2x.png`）能永久弄坏索引，这不是边缘情况。
 
 ### dk_check
-六个工具之一（CLI / `dk serve` / `dk mcp` / 插件壳都注册它，壳里没有第二份判断）。全量并行体检，输出六类问题：坏行 / 过期 / 未建卡 / 失联（有卡但文件不在受管范围）/ 坏 R / 重复；另加两类附加信息：`.dkignore` 坏模式告警，与软门告警（§8，卡已写进去，只是超建议长度、不阻断）。
+六个工具之一（CLI / `dk serve` / `dk mcp` / 插件壳都注册它，壳里没有第二份判断）。全量并行体检，输出六类问题：坏行 / 过期 / 未建卡 / 失联（有卡但文件不在受管范围）/ 坏 R / 重复；另加两类附加信息：`.dkignore` 坏模式告警，与软门告警（§8，卡已写进去，只是超建议长度、不阻断）。摘要分两段——阻断项（过期 / 失联 / 未建卡 / 坏 R / 坏行 / 可修复 / 重复 / `.dkignore` 坏模式）决定「一致」与否；软门与 AGENTS.md 受管块现状单列在「建议（不阻断）」段，不与硬错并列（否则会读出「软门 7 ｜ 一致」这种自相矛盾）。软门阈值可由 `.dk/config.json` 覆盖（§8）。
 坏行里「正文合法、且 `@<h8>` 仍等于当前源码哈希」的另列为 `repairable`——这类只是 `#hash` 被手改而失配，`dk check --fix` 就地重签即可，不必重读重写；`@<h8>` 对不上的属 stale，只能重读重写。
 **未建完时非零退出**（漏建必须可见）。
 
@@ -408,6 +408,8 @@ AGENTS.md 受管块内容（不得出现 harness 工具名，见 A5）：
 | 每批 sweep | 10 个文件 | 模型可按上下文预算自调 |
 
 软门不阻断的理由：不同项目的密度天然不同，用硬门会把写得好的长卡砍掉。**可见性 > 强制。** `dk_put` 只对本批写入的卡报软门告警；`dk check` 对全库报。
+
+**配置覆盖（已实现）**：软门阈值可在 `.dk/config.json` 的 `limits` 段逐项覆盖，形如 `{"limits":{"a":450}}`；未列出的项沿用默认值，文件缺失或解析失败一律静默退回默认——坏配置不能让 `dk check` 失败。软门阈值决定 `dk_put` / `dk_check` 的超长提示与 `dk_sweep` / CLI `dk sweep` 的每批文件数（`sweep_batch`），从不阻断写入、不进 `is_clean`。
 
 ---
 
@@ -811,3 +813,4 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 | 2026-11-25 | **v0.3.5 发布整理：CI 从「红着没人管」修回绿，并补上 tag 触发的发版流水线**——① v0.3.5 那两个提交上 `cargo fmt --check` 与 `clippy -D warnings` 本来就是红的（最近两次 CI 都在 27 秒内挂在 fmt：`crates/dk/src/main.rs` 的 let-else、`crates/dk-core/src/managed.rs` 的链式调用、`mcp.rs` 的 `TOOLS.iter().any`、`store.rs` 的 `namespaced`；clippy 另报 `single_char_add_str`——`push_str("；")` 改 `push('；')`）；② `ci.yml` 加 `permissions: contents: read`、`concurrency` 取消同一 ref 的旧运行、每个 job `timeout-minutes`、所有 cargo 命令带 `--locked`，并把「版本号三处同号」提到第一道 `meta` job；③ 新增 `release.yml`：tag 触发 → `version.mjs --expect` 拦版本错位 → linux-x64 / windows-x64 / macos-arm64 / macos-x64 四目标构建 → zip（二进制 + LICENSE + README）→ `SHA256SUMS` → `gh release create`，正文取自 §12；④ 新增 `scripts/version.mjs` 与 `scripts/release-notes.mjs`，CI 的 `meta` 连它们的失败路径一起测；⑤ 修 §12 里 v0.3.5 那行少了「理由」分隔符（整行只有两个格子，渲染时理由被塞进「变更」列）；⑥ `Cargo.toml` 的 `workspace.package` 删掉没人继承的 `homepage` / `readme`（cargo 每次都警告「unused field」）；⑦ 首发实测撞上两件「本地看不出来」的事：macOS 矩阵选的 `macos-13` / `macos-14` 都已下线（arm64 直接挂在 `configuration 'macos-14-arm64-us-default' is not supported`，x64 一直 `queued`），改成 `macos-15` / `macos-15-intel`；并且三个 job 的 `checkout` 都带 `ref: ${{ github.event.inputs.tag || github.ref_name }}`，于是「流水线自己写坏了」不必删 tag 重推——`gh workflow run release.yml -f tag=vX.Y.Z` 就能用 main 上的流水线、取该 tag 的代码重建资产；⑧ 首发 Release 的正文其实漏了半截——脚本按「版本号紧跟：」匹配，而「**v0.3.5 发布整理：**」那行是版本号后跟空格，于是只取到「功能」那行。改成「该版本号开头的行全取、按文件顺序拼」，e2e 里钉三条（多行都进正文 / 尾部带安装段 / 缺版本退出非 0），断言总数 70 → 73。 | 一个「有 CI」的仓库连续两次红着提交，比没有 CI 更坏：绿是一种承诺，破了就没人再看。根因是同一件事——门禁与发版都靠人手记：版本三处、Release 正文、打包命令各写一遍。现在三件事各有一个程序化出口：版本三处同号进 CI 第一道，Release 正文只有一个来源（§12 那一行，找不到就退出），打包与上传只在 `release.yml` 里有一份。顺带一条：CI 的 fmt 与 clippy 是**本地能先跑的**，红着提交只能说明提交前没跑。 |
 | 2026-11-25 | **v0.3.6：补上「改这个仓库」的那一层文档，并把能机检的判据搬进 CI**——① 新增 `MAINTAINING.md`（改动同步清单：改协议 / 工具参数 / 提示词 / 技能 / 断言数字各要跟着动哪儿；CI 的两个 job 各管什么；发版四步与「跑坏了不用挪 tag」；两个副本——插件是 link、技能是复制；五条已知坑）；② 根 `AGENTS.md` 从 18 行扩成入口：五条红线 + 提交前八条命令 + 指向 SPEC/MAINTAINING 的指路，dk 受管块原样保留；③ 新增 `scripts/check-maintain.mjs` 并进 CI 的 `meta` job：版本三处同号、断言总数（SPEC 的「N 条断言全过」、README 的自测注释与 e2e 实际 `ok()` 调用数三方一致）、文档预算（`AGENTS.md` ≤200 行、`MAINTAINING.md` ≤160 行）、引用可查（反引号里的仓库内路径必须存在、不许写「文件:行号」）、每个 `.md` 在文档地图里有一席之地；④ `README.md` 的发版段收成指针（正文的第二个家删掉）；⑤ Release 正文按圈号切成条目——§12 一格是表格单元、里面没有换行，原样拼进正文就是一面墙（v0.3.5 首发即如此，用户截图反馈「都没有换行」），e2e 加两条断言（条目数 ≥10、最长行 <500 字） | 教训一：文档的缺口不在「写得少」，而在「改的时候没人告诉你要动哪几处」——`README.md` 曾写着「73 条断言」而 e2e 实际已到 75 条，漂了一整版却没有任何一步会变红；所以这份手册自己也要能被判：能机检的进 CI，判不了的（「一处事实一个家」）才留给评审。教训二：「正文只有一个来源」这件事第二次证明自己——第一次是漏掉半截，这次是格式：同一条链路上的第二种排版也会骗人，而它同样只能靠生成它的那一步修，不能手改产物。 |
 | 2026-11-28 | **v0.3.7：把「文件移动/改名」做成 dk_put 的一等参数，并让软门与坏行诊断可操作**——① `dk_put` 条目新增 `remove:true`（删卡但不碰 `.dkignore`、文件仍受管，补齐「无副作用删卡」）与 `from:<旧路径>`（显式改名：保留 F/R/A/S、重算 @hash、并改写全库指向旧路径的 R）；② `dk_check` 把坏行分类出 `repairable`（正文合法且 @src_hash 对得上源码、只是 #hash 被手改失配），CLI 加 `dk check --fix` 就地重签；③ `dk_check` 补软门告警段（兑现 §8 一直没实现的「写进去但 check 告警」），并让 `dk_put` 的软门只跑本批写入的卡、不再回吐全仓既有告警；④ `dk_get` 每张卡增结构化 `F/R/A/S/tags`，`dk_put` 增顶层 `dry_run`（只算不写）；⑤ 坏行报错加行内容摘要，`.dk/map.txt` 头加「请勿手改，用 dk put / dk check --fix」提醒。三处声明（serve.rs / mcp.rs / index.js）同步。 | 原缺口：代码库最常发生的变更之一是「文件换位置」，而 dk 此前只有「删卡进 ignore」（skip）一条删卡路，没有「删卡但仍受管」或「改名保留字段」的入口——搬迁时要么手改 map.txt（正是 #hash 要防的），要么留悬空 R。按 dk 自身理念（§0 零重建、A3 每断言机器可验），移动应可一次 `dk_put` 完成，无需第七个工具；软门与坏行诊断同属「说了做不到」，一并对齐实现。 |
+| 2026-11-29 | **v0.3.8：呈现层把「完成判定」与「建议（不阻断）」分开；并落地 §8 承诺已久的 `.dk/config.json` 阈值覆盖**——① `dk_check` 的摘要（`check.rs` 的 `summary`）不再把软门 / AGENTS 块混进阻断项列表、也不再出现「软门 7 ｜ 一致」这种并列：阻断项决定「一致」，软门与 AGENTS.md 现状单列在「建议（不阻断）」段；② `.dk/config.json` 的 `limits` 段可逐项覆盖软门阈值（`f/a/s/r_items/total/sweep_batch`），`Store::open` 读一次、经 `store.limits()` 供 `check` / `put` / `sweep` / CLI 使用；文件缺失或坏 JSON 静默退回默认（坏配置不能让 check 失败）；③ 同步 `dk_check` 描述（`serve.rs` / `mcp.rs` / `package/index.js` 三处同句，插件与 MCP 逐字相同由 e2e 兜住） | 反馈实测：A 阈值 150 对常规仓合适（dk 自身 42 卡 A 最大正好 150），目标仓（前端 / 插件类）A 天然偏长是密度离群，不该用单仓实测改全局默认（§8 明令禁止）——正确出口是按项目覆盖，而这正是 §2.2 标着「M4 未实现」的 config.json。呈现层的病是「完成」与「建议」混排：软门只提示不阻断、却和 hash 过期 / 坏行并排，让人误以为没做完；分开后一眼可见「一致」不因软门而变。 |

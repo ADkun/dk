@@ -31,8 +31,9 @@ enum Cmd {
     },
     /// 还差哪些文件没建卡
     Sweep {
-        #[arg(short, long, default_value_t = 10)]
-        limit: usize,
+        /// 每批列几个；缺省取 .dk/config.json 的 sweep_batch（默认 10）
+        #[arg(short, long)]
+        limit: Option<usize>,
     },
     /// 全量体检：过期 / 失联 / 未建卡 / 坏行
     Check {
@@ -96,7 +97,7 @@ fn run() -> Result<()> {
             // 没有 .dk 时「还差 0 个」是假绿：同一目录下 dk_map 会说「这里没有索引」，
             // 两个壳对同一个事实给两套答案，其中一套会让人以为检查过了（审查 P1-2）。
             serve::require_repo(&store)?;
-            let b = sweep::sweep(&store, limit)?;
+            let b = sweep::sweep(&store, limit.unwrap_or(store.limits().sweep_batch))?;
             println!(
                 "受管 {} 文件｜已建卡 {}｜还差 {}",
                 b.total, b.done, b.remaining
@@ -207,7 +208,7 @@ fn run() -> Result<()> {
             store.ensure_layout()?;
             let _lock = Lock::acquire(store.dir(), Duration::from_secs(30))?;
             let opts = dk_core::store::PutOpts { drop_bad, dry_run };
-            let rep = store.put(&entries, &dk_core::store::Limits::default(), opts)?;
+            let rep = store.put(&entries, store.limits(), opts)?;
             println!("{}", serde_json::to_string_pretty(&rep)?);
             if dry_run {
                 eprintln!("dry_run：以上仅为预览，未写入索引（去掉 --dry-run 才落盘）");

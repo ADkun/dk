@@ -381,7 +381,7 @@ const SPECS = [
   {
     name: 'dk_check',
     concurrency: true,
-    description: '全量体检：受管文件数、有卡数、覆盖率、过期、失联、未建卡、坏关系、坏行、重复卡。',
+    description: '全量体检：受管文件数、有卡数、覆盖率、过期、失联、未建卡、坏关系、坏行、重复卡；软门告警（超建议长度，只提示不阻断）、可修复坏行、AGENTS.md 受管块现状单列。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
   },
 ]
