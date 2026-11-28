@@ -75,6 +75,8 @@ enum Cmd {
     Mcp,
     /// 统计卡片体量与 token 估算
     Tokens,
+    /// 打印 .dk/config.json 的 limits 写法（6 键）与本仓生效阈值
+    Config,
 }
 
 fn main() {
@@ -86,7 +88,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let store = Store::open(&cli.root)?;
+    let mut store = Store::open(&cli.root)?;
     match cli.cmd {
         Cmd::Init { no_agents } => {
             let v = serve::handle(&store, "dk_init", &json!({ "agents": !no_agents }))?;
@@ -150,6 +152,10 @@ fn run() -> Result<()> {
                     ("坏行", &r.malformed),
                     ("可修复坏行（dk check --fix）", &r.repairable),
                     ("重复卡", &r.duplicate),
+                    (
+                        "config 问题（.dk/config.json，`dk config` 看写法）",
+                        &r.config_warnings,
+                    ),
                 ] {
                     if list.is_empty() {
                         continue;
@@ -181,6 +187,10 @@ fn run() -> Result<()> {
             if !r.is_clean() {
                 std::process::exit(1);
             }
+            Ok(())
+        }
+        Cmd::Config => {
+            print!("{}", store.config_report());
             Ok(())
         }
         Cmd::Get { paths } => {
@@ -245,8 +255,8 @@ fn run() -> Result<()> {
             print_map(&v);
             Ok(())
         }
-        Cmd::Serve => serve_loop(&store),
-        Cmd::Mcp => dk_core::mcp::run(&store),
+        Cmd::Serve => serve_loop(&mut store),
+        Cmd::Mcp => dk_core::mcp::run(&mut store),
         Cmd::Tokens => tokens(&store),
     }
 }
@@ -393,7 +403,7 @@ fn print_matched(v: &Value, shape: Shape) -> bool {
     true
 }
 
-fn serve_loop(store: &Store) -> Result<()> {
+fn serve_loop(store: &mut Store) -> Result<()> {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -433,6 +443,8 @@ fn serve_loop(store: &Store) -> Result<()> {
             .unwrap_or("")
             .to_string();
         let args = req.get("args").cloned().unwrap_or(json!({}));
+        // 每个请求重读 `.dk/config.json`：serve 长驻，不能让阈值停留在进程启动那一刻。
+        store.reload_config();
         let resp = match serve::handle(store, &tool, &args) {
             Ok(v) => json!({"id": id, "ok": true, "result": v}),
             Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),

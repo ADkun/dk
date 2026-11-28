@@ -761,6 +761,7 @@ fn check_tool(store: &Store) -> Result<Value> {
         "malformed": r.malformed,
         "repairable": r.repairable,
         "soft_warnings": r.soft_warnings,
+        "config_warnings": r.config_warnings,
         "duplicate": r.duplicate,
         "agents_block": r.agents_block,
         "summary": r.summary(),

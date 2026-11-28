@@ -14,7 +14,7 @@ use std::io::{BufRead, Write};
 /// 服务端认识的协议版本。客户端要求的版本在表里就照它回，否则退回最新的。
 const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub fn run(store: &Store) -> Result<()> {
+pub fn run(store: &mut Store) -> Result<()> {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -26,6 +26,8 @@ pub fn run(store: &Store) -> Result<()> {
         if line.is_empty() {
             continue;
         }
+        // 每个请求重读 `.dk/config.json`：与每次新进程的 CLI 行为一致（阈值不跨请求缓存）。
+        store.reload_config();
         let resp = match serde_json::from_str::<Value>(line) {
             // 批量帧：MCP 不用 batch，但老客户端会发。静默丢弃会让它永久挂住（审查 G4）。
             Ok(req) if req.is_array() => Some(json!({

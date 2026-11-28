@@ -1,4 +1,4 @@
-# dk — 代码认知层（SPEC v0.3.9）
+# dk — 代码认知层（SPEC v0.3.11）
 
 > 一行一张卡，一次写入一次收获。**任意体量的项目，AOCI 级治理能力，零重建成本。**
 > Rust · 不依赖 git · 不依赖 harness · 单文件分发
@@ -409,7 +409,7 @@ AGENTS.md 受管块内容（不得出现 harness 工具名，见 A5）：
 
 软门不阻断的理由：不同项目的密度天然不同，用硬门会把写得好的长卡砍掉。**可见性 > 强制。** `dk_put` 只对本批写入的卡报软门告警；`dk check` 对全库报。
 
-**配置覆盖（已实现）**：软门阈值可在 `.dk/config.json` 的 `limits` 段逐项覆盖，形如 `{"limits":{"a":450}}`；未列出的项沿用默认值，文件缺失或解析失败一律静默退回默认——坏配置不能让 `dk check` 失败。软门阈值决定 `dk_put` / `dk_check` 的超长提示与 `dk_sweep` / CLI `dk sweep` 的每批文件数（`sweep_batch`），从不阻断写入、不进 `is_clean`。
+**配置覆盖（已实现）**：软门阈值可在 `.dk/config.json` 的 `limits` 段逐项覆盖，形如 `{"limits":{"a":450}}`；未列出的项沿用默认值，文件缺失＝全用默认；解析失败 / 未知键 / 类型不对会退回默认或忽略该键，并在 `dk check` 的「建议（不阻断）」段列出（`dk config` 打印 6 键的默认值与示例）——坏配置仍不能让 `dk check` 失败。软门阈值决定 `dk_put` / `dk_check` 的超长提示与 `dk_sweep` / CLI `dk sweep` 的每批文件数（`sweep_batch`），从不阻断写入、不进 `is_clean`。**配置每次调用都重读**：`dk serve` / `dk mcp` 在每个请求前重读 `.dk/config.json`（`Store::reload_config`），与每次新进程的 CLI 行为一致——改配置无需重启长驻进程，两条路不会漂移。
 
 ---
 
@@ -437,7 +437,7 @@ dk/
       src/serve.rs           # 六工具的唯一行为定义处（handle）
       src/mcp.rs             # MCP 壳：JSON-RPC 帧 ↔ handle（供非 DSH harness，§9.4）
     dk/                      # 单一二进制
-      src/main.rs            # init | sweep | check | map | get | put | serve | mcp | tokens
+      src/main.rs            # init | sweep | check | get | put | map | serve | mcp | tokens | config
   package/                   # DSH 插件（零依赖纯 JS，§9.3）
     package.json             # type:module；dsh.bundle.patch 指向 cordis.patch.yml
     cordis.patch.yml         # 插入插件条目（binary / root / prompt / callTimeoutMs）
@@ -633,7 +633,7 @@ MCP 壳（`dk mcp`）冒烟：喂 `initialize` / `notifications/initialized` / `
 
 DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH，按插件契约伪造
 `ctx.tools.register` / `ctx.effect` / `ctx.get('workingDirectory')` / `ctx.get('systemPrompt')`），
-**75 条断言全过**（另有 12 条逐工具检查只计失败、不进 75 这个数）：
+**77 条断言全过**（另有 12 条逐工具检查只计失败、不进 77 这个数）：
 
 | 组 | 断言 |
 |---|---|
@@ -778,7 +778,7 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 - **M0** workspace 骨架 + `card.rs` + `store.rs`，能读写自洽的 `.dk/map.txt` ✔
 - **M1** `init / sweep / put / get / check` 跑通，可对一个真实仓库从零建到 100% ✔（当时自举 18/18，现 29/29）
 - **M2** `tokenize.rs + search.rs`，`dk map` 召回达到基准水平 ✔（cov@5 75.0%）
-- **M2.5** `dk serve`（NDJSON 六工具）+ `AGENTS.md` 块 + `/dk` SKILL ✔（CLI 九子命令齐备：多一个 `tokens`）
+- **M2.5** `dk serve`（NDJSON 六工具）+ `AGENTS.md` 块 + `/dk` SKILL ✔（CLI 十子命令齐备：多 `tokens` 与 `config`）
 - **M3** MCP 壳（供非 DSH harness）+ DSH 插件三职责（系统提示词 / 内置拉起 / 原生工具名）✔（fake-ctx 27 断言 + 审查回归 10 断言）
 - **M4** 分片 + 大仓库压测（万级文件）；分层创作（`dk_sweep` 三段式的规模化）
 
@@ -815,3 +815,5 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 | 2026-11-28 | **v0.3.7：把「文件移动/改名」做成 dk_put 的一等参数，并让软门与坏行诊断可操作**——① `dk_put` 条目新增 `remove:true`（删卡但不碰 `.dkignore`、文件仍受管，补齐「无副作用删卡」）与 `from:<旧路径>`（显式改名：保留 F/R/A/S、重算 @hash、并改写全库指向旧路径的 R）；② `dk_check` 把坏行分类出 `repairable`（正文合法且 @src_hash 对得上源码、只是 #hash 被手改失配），CLI 加 `dk check --fix` 就地重签；③ `dk_check` 补软门告警段（兑现 §8 一直没实现的「写进去但 check 告警」），并让 `dk_put` 的软门只跑本批写入的卡、不再回吐全仓既有告警；④ `dk_get` 每张卡增结构化 `F/R/A/S/tags`，`dk_put` 增顶层 `dry_run`（只算不写）；⑤ 坏行报错加行内容摘要，`.dk/map.txt` 头加「请勿手改，用 dk put / dk check --fix」提醒。三处声明（serve.rs / mcp.rs / index.js）同步。 | 原缺口：代码库最常发生的变更之一是「文件换位置」，而 dk 此前只有「删卡进 ignore」（skip）一条删卡路，没有「删卡但仍受管」或「改名保留字段」的入口——搬迁时要么手改 map.txt（正是 #hash 要防的），要么留悬空 R。按 dk 自身理念（§0 零重建、A3 每断言机器可验），移动应可一次 `dk_put` 完成，无需第七个工具；软门与坏行诊断同属「说了做不到」，一并对齐实现。 |
 | 2026-11-29 | **v0.3.8：呈现层把「完成判定」与「建议（不阻断）」分开；并落地 §8 承诺已久的 `.dk/config.json` 阈值覆盖**——① `dk_check` 的摘要（`check.rs` 的 `summary`）不再把软门 / AGENTS 块混进阻断项列表、也不再出现「软门 7 ｜ 一致」这种并列：阻断项决定「一致」，软门与 AGENTS.md 现状单列在「建议（不阻断）」段；② `.dk/config.json` 的 `limits` 段可逐项覆盖软门阈值（`f/a/s/r_items/total/sweep_batch`），`Store::open` 读一次、经 `store.limits()` 供 `check` / `put` / `sweep` / CLI 使用；文件缺失或坏 JSON 静默退回默认（坏配置不能让 check 失败）；③ 同步 `dk_check` 描述（`serve.rs` / `mcp.rs` / `package/index.js` 三处同句，插件与 MCP 逐字相同由 e2e 兜住） | 反馈实测：A 阈值 150 对常规仓合适（dk 自身 42 卡 A 最大正好 150），目标仓（前端 / 插件类）A 天然偏长是密度离群，不该用单仓实测改全局默认（§8 明令禁止）——正确出口是按项目覆盖，而这正是 §2.2 标着「M4 未实现」的 config.json。呈现层的病是「完成」与「建议」混排：软门只提示不阻断、却和 hash 过期 / 坏行并排，让人误以为没做完；分开后一眼可见「一致」不因软门而变。 |
 | 2026-11-29 | **v0.3.9：并发与正确性加固，无 API 变更**——一次针对「糊弄编译器」的全仓体检（生产代码 0 unsafe / 0 Mutex·RwLock / 0 unwrap·expect，八条门禁全绿），修 7 处缺陷并做收紧：① 锁文件写入 `pid`+纳秒 `token`，`Drop` 只删自己 token 的锁、心跳读到非己内容即停，堵住「A 心跳停顿被 B 接管后 A 结束误删 B 锁 → 三方互斥失效」；② `Index` 建 `postings` 倒排，BM25 不再逐词扫全卡，`retrieve` 的邻居去重改 `HashSet`+`retain` 全去重（旧 `dedup()` 只去相邻重复，同一邻居白占 spread 名额）；③ 坏 R 判据改 `managed::exists_in_repo`（库内且是文件），不再用裸 `exists()` 放过目录 / 库外；④ `check::repair` 读索引非 NotFound 失败即报错、写盘 `fsync` 后 rename；⑤ `sweep` 探测改用 `File::open().take(100KiB)`，不再整文件读入；⑥ `map`/`get` 不再白建整份倒排索引，倒排只在 `task` 分支构建；⑦ `card` 三处 `unwrap` 改 `let-else`、`dash` 用 `mem::take` 去白拷，`agents`/`check` 原子写临时名加 pid 且 `fsync`，`main` 的 `check --fix` 锁罩住 repair+run。另补 3 个回归测试（邻居去重、坏 R、锁接管），单测 68→71。 | 审计用只读通读 + 独立子代理对抗复核，复核结论「可以接收，无阻断项、无必须修的正确性缺陷」。这些问题不会让测试变红，只会在并发或大仓下偶发：锁缺 token 会让陈旧锁被误删，倒排缺失只伤性能，`dedup` 漏项只影响召回排序——先用审计把「糊弄编译器」的写法清零，再用回归测试钉住去重与坏 R 两处语义修正，防止下次改动无声回退。 |
+| 2026-11-29 | **v0.3.10：让 .dk/config.json 的坏配置可见，并新增 `dk config` 子命令**——① `store.rs` 的 `Limits::from_config` 从「坏 JSON 静默退回默认」改为返回 `(Limits, Vec<String>)`：解析失败 / 未知键 / 类型不对都收集成 warning，合法键照常生效；② `dk_check` 的 `Report` / 摘要 / JSON 增 `config_warnings`，与软门同列「建议（不阻断）」（exit 0、不进 `is_clean`）；③ 新增 CLI `dk config`（`store::config_report`）：打印 6 个 limit 键的默认值、含义、示例与本仓生效阈值——是「按需可查的那一处」，常驻入口（GUIDANCE / 工具描述）一个 config 字段都不加 | 反馈与讨论的落点：面向 agent 的常驻入口从不给 schema、坏配置又静默，零上下文的人既不知道怎么调、也不知道自己配错了。修法遵循「一处事实一个家」：完整参数只放 `dk config` 一份；报错可见但绝不阻断（可见性 > 强制原则） |
+| 2026-11-29 | **v0.3.11：让长驻进程的 .dk/config.json 与 CLI 同频（每请求重读）**——`Store` 新增 `reload_config()`（按磁盘上的 `.dk/config.json` 重算 `limits` 与 `config_warnings`）；`dk serve` 的 NDJSON 循环与 `dk mcp` 的 JSON-RPC 循环在每个请求前各调一次，`main` 里 store 改 `mut`。此前 `Store::open` 在进程启动读一次配置、`serve`/`mcp` 全程复用同一 Store，config 被缓存；而两者每请求都重读 map.txt（`store.load()`）——索引是活的、config 是死的。CLI 每次新进程本就重读，于是长驻路径与 CLI 对同一份 config 给出两种结果。修法是让 config 与 map.txt 同生命周期（读时就读、不存快照）：改配置无需重启 `dk serve`，DSH 工具与终端 CLI 行为一致。新增单测 `reload_config_reflects_file_changes_without_reopening`（单测 72→73）。 | 一致性优先：一个配置文件只能有一个「读的时刻」——按需读；把配置缓存在进程启动那一刻，等于给同一文件造了第二个真相，且长驻进程可能数天不重启，改配置永不生效。不选文件监听（notify/线程）——按请求读一个通常不存在的小文件近乎零成本，且不新增依赖（§0 少依赖）。

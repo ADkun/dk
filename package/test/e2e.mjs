@@ -339,6 +339,22 @@ ok('写后 check 覆盖 2/2 且 complete', Number(after.cards) === 2 && after.co
 const mapB = await toolsB.get('dk_map').execute({ task: 'alpha 常量' }, execB)
 ok('覆盖完整后同一进程内立刻能查到', Array.isArray(mapB.cards) && mapB.cards.length > 0, JSON.stringify(mapB).slice(0, 140))
 
+// dk serve 常驻时 config 曾经只在 Store::open 读一次：改 .dk/config.json 后同一进程仍用旧阈值，
+// 而 CLI 每次都重读——两条路表现不一（用户实测）。这里在同一个 serve 进程里把 total 调到 10 再调回，
+// 若还缓存着，第二次 check 不会自愈。改文件即可，无需重启，这才是「每请求重读」的端到端证据。
+const cfgPath = join(TEMP, '.dk', 'config.json')
+writeFileSync(cfgPath, JSON.stringify({ limits: { total: 10 } }))
+const softOn = await toolsB.get('dk_check').execute({}, execB)
+ok('serve 每请求重读 config：同进程调小阈值立刻出现软门',
+  Array.isArray(softOn.soft_warnings) && softOn.soft_warnings.length > 0,
+  'soft_warnings=' + JSON.stringify(softOn.soft_warnings).slice(0, 100))
+writeFileSync(cfgPath, JSON.stringify({ limits: { total: 800 } }))
+const softOff = await toolsB.get('dk_check').execute({}, execB)
+ok('同一 serve 进程改回默认后软门消失（不是启动时缓存）',
+  Array.isArray(softOff.soft_warnings) && softOff.soft_warnings.length === 0,
+  'soft_warnings=' + JSON.stringify(softOff.soft_warnings).slice(0, 100))
+rmSync(cfgPath, { force: true })
+
 console.log('== 跟着会话目录走：不给 root 时上溯到仓库根 ==')
 const up = makeCtx(join(TEMP, 'src'))
 const upMod = await import(pathToFileURL(PLUGIN).href + '?v=4')

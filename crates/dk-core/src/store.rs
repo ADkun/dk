@@ -115,56 +115,109 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// 读 `.dk/config.json` 的 `limits` 段覆盖默认值。文件缺失或解析失败一律静默退回默认——
-    /// 坏配置不能让 `dk check` 失败（与 ignore_rules 对坏模式的降级同一路数）。
-    fn from_config(dir: &Path) -> Limits {
+    /// 读 `.dk/config.json` 的 `limits` 段覆盖默认值，并把「看得见的配置问题」一并收集。
+    /// 坏配置仍不让 `dk check` 失败（exit 0、不进 is_clean），但不再静默：解析失败 /
+    /// 未知键 / 类型不对都回一条 warning，由调用方在「建议（不阻断）」里显示。
+    fn from_config(dir: &Path) -> (Limits, Vec<String>) {
         let mut limits = Limits::default();
+        let mut warns: Vec<String> = Vec::new();
+        // 没有这个文件 = 正常，全部沿用默认。
         let Ok(text) = fs::read_to_string(dir.join("config.json")) else {
-            return limits;
+            return (limits, warns);
         };
-        let Ok(cfg) = serde_json::from_str::<ConfigFile>(&text) else {
-            return limits;
+        let value: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                warns.push(format!(
+                    ".dk/config.json 不是合法 JSON（{e}），已退回默认阈值"
+                ));
+                return (limits, warns);
+            }
         };
-        let Some(p) = cfg.limits else {
-            return limits;
+        let Some(obj) = value.as_object() else {
+            warns.push(".dk/config.json 顶层必须是对象，已退回默认阈值".to_string());
+            return (limits, warns);
         };
-        if let Some(v) = p.f {
-            limits.f = v;
+        for k in obj.keys() {
+            if k != "limits" {
+                warns.push(format!(
+                    ".dk/config.json 含未知顶层键 `{k}`（只认 `limits`），已忽略"
+                ));
+            }
         }
-        if let Some(v) = p.a {
-            limits.a = v;
+        // `limits` 整段可缺。
+        let Some(lv) = obj.get("limits") else {
+            return (limits, warns);
+        };
+        let Some(lobj) = lv.as_object() else {
+            warns.push(".dk/config.json 的 limits 必须是对象，已忽略".to_string());
+            return (limits, warns);
+        };
+        for (k, v) in lobj {
+            let Some(n) = v.as_u64() else {
+                warns.push(format!(
+                    ".dk/config.json 的 limits.{k} 需为非负整数，已忽略"
+                ));
+                continue;
+            };
+            let n = n as usize;
+            match k.as_str() {
+                "f" => limits.f = n,
+                "a" => limits.a = n,
+                "s" => limits.s = n,
+                "r_items" => limits.r_items = n,
+                "total" => limits.total = n,
+                "sweep_batch" => limits.sweep_batch = n,
+                other => warns.push(format!(
+                    ".dk/config.json 的 limits 含未知键 `{other}`（可用：{}），已忽略",
+                    limit_keys().join(", ")
+                )),
+            }
         }
-        if let Some(v) = p.s {
-            limits.s = v;
-        }
-        if let Some(v) = p.r_items {
-            limits.r_items = v;
-        }
-        if let Some(v) = p.total {
-            limits.total = v;
-        }
-        if let Some(v) = p.sweep_batch {
-            limits.sweep_batch = v;
-        }
-        limits
+        (limits, warns)
     }
 }
 
-/// `.dk/config.json` 的顶层结构；现在只有 `limits` 一段有意义，整段可缺。
-#[derive(Deserialize, Default)]
-struct ConfigFile {
-    limits: Option<LimitsPatch>,
+/// `limits` 段的全部合法键（顺序即 `dk config` 打印顺序）。
+pub fn limit_keys() -> &'static [&'static str] {
+    &["f", "a", "s", "r_items", "total", "sweep_batch"]
 }
 
-/// 软门阈值的覆盖项：都是 `Option`，未列出的项沿用默认值。
-#[derive(Deserialize, Default)]
-struct LimitsPatch {
-    f: Option<usize>,
-    a: Option<usize>,
-    s: Option<usize>,
-    r_items: Option<usize>,
-    total: Option<usize>,
-    sweep_batch: Option<usize>,
+/// `.dk/config.json` 的 `limits` 模式说明（`dk config` 打印它；SPEC §8 是同一份口径）。
+/// 每个键都按「可选、未列即默认」讲，避免让人以为要写全。
+pub fn limits_schema_help() -> String {
+    let d = Limits::default();
+    let rows: [(&str, usize, &str); 6] = [
+        ("f", d.f, "F 长度上限（字符）"),
+        (
+            "a",
+            d.a,
+            "A 长度上限（字符）；A=契约：导出签名 / CLI 参数 / 协议字段 / 表结构",
+        ),
+        ("s", d.s, "S 长度上限（字符）；S=约束"),
+        ("r_items", d.r_items, "R 关系条数上限"),
+        (
+            "total",
+            d.total,
+            "单卡总长上限（字符，总量控制优先于分段控制）",
+        ),
+        (
+            "sweep_batch",
+            d.sweep_batch,
+            "每批 dk_sweep 取几个文件（批量大小，非告警阈值）",
+        ),
+    ];
+    let mut out = String::from(
+        ".dk/config.json 的 limits（6 个键，均可选；未列出的项沿用默认，整段缺省即全默认）\n\n",
+    );
+    for (k, v, meaning) in rows {
+        out.push_str(&format!("  {k:<12}{v:>6}   {meaning}\n"));
+    }
+    out.push_str("\n示例：.dk/config.json = {\"limits\":{\"a\":450,\"total\":1000}}\n");
+    out.push_str(
+        "f / a / s / r_items / total 是软门：超了只在「建议（不阻断）」里提示，不阻断、不进 is_clean；sweep_batch 是批量大小。\n",
+    );
+    out
 }
 
 pub struct Store {
@@ -172,14 +225,22 @@ pub struct Store {
     dir: PathBuf,
     /// 本仓生效的软门阈值（默认值被 `.dk/config.json` 覆盖后的结果）。
     limits: Limits,
+    /// `.dk/config.json` 的解析问题（未知键 / 类型不对 / 坏 JSON）。只在这里攒着，
+    /// 由 `dk_check` 的「建议（不阻断）」段与 `dk config` 显示——坏配置不让 check 失败。
+    config_warnings: Vec<String>,
 }
 
 impl Store {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
         let dir = root.join(".dk");
-        let limits = Limits::from_config(&dir);
-        Ok(Self { root, dir, limits })
+        let (limits, config_warnings) = Limits::from_config(&dir);
+        Ok(Self {
+            root,
+            dir,
+            limits,
+            config_warnings,
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -193,6 +254,46 @@ impl Store {
     /// 本仓生效的软门阈值（`.dk/config.json` 覆盖后的结果）。
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// `.dk/config.json` 解析时攒下的问题（未知键 / 类型不对 / 坏 JSON）。
+    pub fn config_warnings(&self) -> &[String] {
+        &self.config_warnings
+    }
+
+    /// 按磁盘上当前的 `.dk/config.json` 重新加载软门阈值与配置告警。
+    /// 长驻进程（`dk serve` / `dk mcp`）在每个请求前调用一次：配置与每次新进程的
+    /// CLI 行为一致，改配置无需重启（否则阈值被缓存在进程启动那一刻，两条路漂移）。
+    pub fn reload_config(&mut self) {
+        let (limits, config_warnings) = Limits::from_config(&self.dir);
+        self.limits = limits;
+        self.config_warnings = config_warnings;
+    }
+
+    /// `dk config` 的完整输出：模式说明 + 本仓生效阈值 + 配置问题。
+    /// 这是「按需可查的那一处」——常驻提示（GUIDANCE / 工具描述）都不放这些参数。
+    pub fn config_report(&self) -> String {
+        let mut out = limits_schema_help();
+        out.push_str(&format!(
+            "\n本仓生效阈值：f={} a={} s={} r_items={} total={} sweep_batch={}\n",
+            self.limits.f,
+            self.limits.a,
+            self.limits.s,
+            self.limits.r_items,
+            self.limits.total,
+            self.limits.sweep_batch
+        ));
+        if self.config_warnings.is_empty() {
+            out.push_str("（.dk/config.json 未报问题；没有此文件即全部用默认）\n");
+        } else {
+            out.push_str(
+                "\n⚠ .dk/config.json 有问题（已按默认或所列项生效，不影响 check 通过）：\n",
+            );
+            for w in &self.config_warnings {
+                out.push_str(&format!("  - {w}\n"));
+            }
+        }
+        out
     }
 
     pub fn ignore_path(&self) -> PathBuf {
@@ -798,6 +899,31 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
+    }
+
+    /// 长驻进程每请求调 `reload_config`：同一份 Store 必须先看到默认值，
+    /// 改了 `.dk/config.json` 之后无需重开也能立刻反映新阈值与告警（serve/mcp 与 CLI 一致）。
+    #[test]
+    fn reload_config_reflects_file_changes_without_reopening() {
+        let root = tmp("store_reload");
+        fs::create_dir_all(root.join(".dk")).unwrap();
+        let mut s = Store::open(&root).unwrap();
+        assert_eq!(s.limits().a, Limits::default().a);
+        assert!(s.config_warnings().is_empty());
+
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"limits":{"a":450,"bogus":1}}"#,
+        )
+        .unwrap();
+        s.reload_config();
+        assert_eq!(s.limits().a, 450, "改配置后应看到新阈值");
+        assert!(!s.config_warnings().is_empty(), "未知键应可见");
+
+        fs::write(root.join(".dk/config.json"), r#"{"limits":{"a":99}}"#).unwrap();
+        s.reload_config();
+        assert_eq!(s.limits().a, 99);
+        assert!(s.config_warnings().is_empty());
     }
 
     /// R 里写成库外路径时只给 warning、不拒收；但「库外」必须真被认出来——

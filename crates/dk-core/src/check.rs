@@ -37,6 +37,8 @@ pub struct Report {
     pub repairable: Vec<String>,
     /// 软门告警（SPEC §8）：写进去但不阻断，只在这里列出来让人看见。
     pub soft_warnings: Vec<String>,
+    /// `.dk/config.json` 的解析问题（未知键 / 类型不对 / 坏 JSON）：与软门一样只提示、不阻断。
+    pub config_warnings: Vec<String>,
     /// 同一路径出现多张卡（保留先出现者）。
     pub duplicate: Vec<String>,
     /// .dkignore 里解析不了的模式：不致命，但那几行此刻等于不存在。
@@ -95,6 +97,12 @@ impl Report {
                 self.soft_warnings.len()
             ));
         }
+        if !self.config_warnings.is_empty() {
+            advisory.push(format!(
+                ".dk/config.json 有 {} 处问题（已忽略；`dk config` 看写法）",
+                self.config_warnings.len()
+            ));
+        }
         match self.agents_block.as_str() {
             "stale" => advisory.push("AGENTS.md 块是旧版（dk init 可重写）".into()),
             "missing" => advisory.push("无 AGENTS.md 受管块（dk init 可写入）".into()),
@@ -119,6 +127,7 @@ pub fn run(store: &Store) -> Result<Report> {
         ..Default::default()
     };
     rep.agents_block = crate::agents::status(root).to_string();
+    rep.config_warnings = store.config_warnings().to_vec();
 
     let (cards, errors) = store.load()?;
     rep.cards = cards.len();
@@ -510,10 +519,41 @@ mod tests {
         assert_eq!(s.limits().f, 200, "未列出的项沿用默认");
         assert_eq!(s.limits().total, 800);
 
-        // 坏 JSON：静默降级默认。
+        // 坏 JSON：退回默认，并留下一条可见警告（不再静默）。
         fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
         let s2 = Store::open(&root).unwrap();
         assert_eq!(s2.limits().a, 150);
+        assert!(!s2.config_warnings().is_empty(), "坏 JSON 不能再静默降级");
+    }
+
+    /// 坏配置不能只是「静默退回默认」：未知键要能被看见、合法键照常生效，
+    /// 且这些警告只进「建议（不阻断）」，绝不进 is_clean 的阻断项。
+    #[test]
+    fn bad_config_surfaces_warnings_without_failing_check() {
+        let root = tmp("check_cfg_warn");
+        fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
+        fs::create_dir_all(root.join(".dk")).unwrap();
+        // 合法键 a 生效；未知键 A（大写）被点名并列出可用键。
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"limits":{"a":450,"A":9}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.limits().a, 450, "合法键照常生效");
+        let w = s.config_warnings().join("\n");
+        assert!(w.contains('A'), "未知键 A 要被点名：{w}");
+        assert!(w.contains("可用"), "要给出可用键：{w}");
+
+        // 坏 JSON：退回默认，但问题出现在报告的 config_warnings 里，且不污染阻断项。
+        fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
+        let s2 = Store::open(&root).unwrap();
+        let rep = super::run(&s2).unwrap();
+        assert!(!rep.config_warnings.is_empty(), "坏 JSON 的警告要进 Report");
+        assert!(
+            rep.stale.is_empty() && rep.malformed.is_empty(),
+            "配置问题只进建议段，不进阻断项"
+        );
     }
 
     /// 坏 R 必须按「库内且是文件」判：指向目录 / 不存在的 code: 要报坏 R，
