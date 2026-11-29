@@ -14,7 +14,7 @@
 
 **推荐：从 npm 安装（自动带二进制）**
 
-按包名 `dsh-dk` 安装（DSH 插件管理器里按名安装，或 `npm install dsh-dk` 后加进 profile）。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust**。若你的 npm 默认不跑构建脚本，请在批准 build scripts 后重装，或手动执行 `node node_modules/dsh-dk/scripts/install-binary.mjs`；离线 / 想跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+按包名 `dsh-dk` 安装（DSH 插件管理器里按名安装，或 `npm install dsh-dk` 后加进 profile）。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust**。若你的 npm / pnpm 默认不跑构建脚本（会提示 build scripts 被拦截），批准一次即可：npm 用 `npm install-scripts approve dsh-dk` 再 `npm rebuild dsh-dk`；pnpm（DSH 插件管理器的默认）用 `pnpm approve-builds` 勾上 `dsh-dk`；也可直接手动执行 `node node_modules/dsh-dk/scripts/install-binary.mjs`。离线 / 想跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
 
 **从源码 / 本机 profile 安装（开发用）**
 

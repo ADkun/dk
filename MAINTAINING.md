@@ -30,7 +30,7 @@ last_reviewed: 2026-11-25
 | 检索：分词、排序、兜底 | `SPEC.md` 的检索一节、`crates/dk-core/src/search.rs`、`crates/dk/examples/statbench.rs` | `cargo run --release --example statbench` 的召回数字不退化 |
 | 任何文档 | `SPEC.md` 验证计划里的断言总数、`README.md` 里同一个数字 | `node scripts/check-maintain.mjs` |
 | 每次改完代码 | `dk_put` 写回改过的卡（F、R 必写） | `dk check` 覆盖率 100%、过期 0 |
-| 发版 | 三处版本同号 + `SPEC.md` 变更记录一行 + tag | `node scripts/version.mjs` + `release.yml` 的 verify |
+| 发版 | 三处版本同号 + `SPEC.md` 变更记录一行 + tag + npm 发布（§3.6） | `node scripts/version.mjs` + `release.yml` 的 verify |
 
 三处版本是：`Cargo.toml` 的 `[workspace.package]`、`package/package.json`、`SPEC.md` 标题。
 
@@ -89,6 +89,19 @@ gh release view v0.3.6
 ### 3.5 权限
 
 只需要 `GITHUB_TOKEN`（CI 只读、release 写），不需要个人 PAT。本机 `gh` 登录的账号要能直推 main。
+
+### 3.6 npm 包 `dsh-dk` 发布
+
+`dsh-dk` 的 `postinstall` 按 `package/package.json` 的版本，去本仓库 Releases 下载同平台 zip（见 `package/scripts/install-binary.mjs`）。所以**必须先让 §3.3 的 Release 资产就绪，再发 npm**：顺序反了，用户装到的就是 404。
+
+```bash
+cd package
+npm publish --registry=https://registry.npmjs.org   # 账号开了 2FA 就加 --otp=<6位码>
+```
+
+- 版本号不用另改：`package/package.json` 已在 `scripts/version.mjs` 的三处同号里，与 tag 一致（`release.yml` 的 verify 守着）。
+- 发完必核：干净目录 `npm install dsh-dk@<版本>`，批准构建脚本后应得 `vendor/dk.exe`，`--version` 与 tag 一致。
+- 2FA 两种凭据别混：**发布**可用「Bypass 2FA」的 granular token；而 `npm unpublish` 这类敏感操作，npm 明确禁止 bypass-2FA 的 granular token 执行，要先 `npm login` 拿到走 2FA 的凭据再操作。
 
 ## 4. 已知会绊人的地方
 
