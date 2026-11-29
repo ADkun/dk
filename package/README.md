@@ -10,7 +10,13 @@
 不注册任何钩子，不监听文件系统，不看工具调用。所有行为都来自 `dk serve` 的 NDJSON
 （[SPEC §9.2](../SPEC.md)）——这里没有第二份逻辑，只有转发。
 
-## 安装（本机 profile）
+## 安装
+
+**推荐：从 npm 安装（自动带二进制）**
+
+按包名 `dsh-dk` 安装（DSH 插件管理器里按名安装，或 `npm install dsh-dk` 后加进 profile）。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust**。若你的 npm 默认不跑构建脚本，请在批准 build scripts 后重装，或手动执行 `node node_modules/dsh-dk/scripts/install-binary.mjs`；离线 / 想跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+
+**从源码 / 本机 profile 安装（开发用）**
 
 1. 先有二进制：`cd ../ && cargo build --release`（产出 `target/release/dk.exe`）。
 2. 在 `~/.dsh/profiles/<profile>/package.json` 的 `dependencies` 加一行：
@@ -24,7 +30,7 @@
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `binary` | 空（自动） | 留空 = 先找本仓库 `target/{release,debug}/dk`，再走 PATH；也可写绝对路径 |
+| `binary` | 空（自动） | 留空 = 依次找本仓库 `target/{release,debug}/dk`、npm 安装的 `vendor/dk`，再走 PATH；也可写绝对路径 |
 | `root` | 空 | 空 = 跟随会话目录并**向上找 `.dk/`**（其次 `.git/`）；填死则固定那个仓库 |
 | `prompt` | `true` | 是否追加那一段系统提示词 |
 | `callTimeoutMs` | `120000` | 单次工具调用超时 |

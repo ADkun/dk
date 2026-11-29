@@ -134,6 +134,9 @@ function resolveBinary(pref) {
       const candidate = join(here, '..', 'target', profile, name)
       if (existsSync(candidate)) return candidate
     }
+    // npm 安装：postinstall 已把对应平台的二进制放进 vendor/（源码仓库里没有这个目录）。
+    const vendored = join(here, 'vendor', name)
+    if (existsSync(vendored)) return vendored
   }
   return DEFAULTS.binary
 }
