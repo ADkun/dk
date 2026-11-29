@@ -26,7 +26,9 @@
 3. 同一个文件的 `dsh.profile.bundles` 数组里加一行：`"dsh-dk"`。
 4. `pnpm install`（在 profile 目录），重启 DSH。
 
-## 配置（设置页或 `cordis.patch.yml`）
+## 配置（插件页设置表单或 `cordis.patch.yml`）
+
+在 DSH 插件页里，dsh-dk 这张卡片会直接内嵌配置表单（或在组件行上点「配置」打开独立页）；改完点「保存」即写回，无需手改文件。也可以直接编辑 `cordis.patch.yml` 的 `config`。改了本插件的 `package.json`（如 `dsh` 清单、`exports`、`files`）后，需重启 DSH 或把该插件行关掉再打开，才会加载新的配置界面——纯刷新页面不够。
 
 | 键 | 默认 | 说明 |
 |---|---|---|

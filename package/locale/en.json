@@ -1,0 +1,4 @@
+{
+  "title": "dk code index",
+  "description": "Brings the dk code index into DSH: spawns dk serve, registers six native tools, and appends a system prompt."
+}

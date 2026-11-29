@@ -7,11 +7,15 @@
   "icon": "logo.svg",
   "exports": {
     ".": "./index.js",
-    "./package.json": "./package.json"
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "index.js",
+    "lib",
     "cordis.patch.yml",
+    "locale",
     "README.md",
     "logo.svg",
     "scripts/install-binary.mjs"
@@ -36,6 +40,14 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
     }
   },
   "meta": {
