@@ -62,7 +62,7 @@ dk itself is a CLI; to wire it into a harness, DSH uses a plugin, and other harn
 
 | What you do | When you need it |
 | --- | --- |
-| [Install the CLI](#install-the-cli) | First step in every case |
+| [Install the CLI](#install-the-cli) | For CLI / MCP, or the source plugin install (the npm plugin bundles a binary) |
 | [Wire into DSH](#wire-into-dsh) | On DSH, to get the six tools under their native names |
 | [Register an MCP server](#other-harnesses-mcp) | On any other MCP-capable harness |
 | Drop in a `/dk` skill | To add a layer of soft reminders |
@@ -88,7 +88,13 @@ Just want to try it without touching `PATH`? Run `cargo build --release --locked
 
 ### Wire into DSH
 
-The plugin does only three things: launch `dk serve` for you, register the native tool names, and append a system prompt. Install the CLI first, then edit your profile:
+The plugin does only three things: launch `dk serve` for you, register the native tool names, and append a system prompt. Install the plugin one of two ways:
+
+**From npm (recommended — bundles the binary)** — install `dsh-dk` by name from the DSH plugin manager; or `npm install dsh-dk` in your profile directory and add `"dsh-dk"` to `dsh.profile.bundles`. On install, `postinstall` downloads the platform's `dk` binary from [GitHub Releases](https://github.com/ADkun/dk/releases) into `vendor/` — **no Rust and no separate CLI install needed**.
+
+> If npm / pnpm blocks build scripts by default (you'll see a build-scripts warning), approve it once: npm with `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`; pnpm (the DSH plugin manager default) with `pnpm approve-builds` and tick `dsh-dk`; or run `node node_modules/dsh-dk/scripts/install-binary.mjs` manually. Offline / skip the download with `DK_SKIP_DOWNLOAD=1`.
+
+**From source / local link (for development)** — run `cargo build --release` first (produces `target/release/dk`), then edit your profile:
 
 ```text
 ~/.dsh/profiles/<profile>/package.json
@@ -98,9 +104,9 @@ The plugin does only three things: launch `dk serve` for you, register the nativ
 
 Write Windows paths with `/` or escaped double backslashes in JSON — never a bare backslash. Then run `pnpm install` in the profile directory and restart DSH.
 
-Two defaults make it portable across machines:
+Either way, two defaults make it portable across machines:
 
-- `binary` left empty — the plugin first looks for this repo's `target/{release,debug}/dk`, then falls back to `PATH`.
+- `binary` left empty — the plugin looks for this repo's `target/{release,debug}/dk`, then the npm-installed `vendor/dk`, then falls back to `PATH`.
 - `root` left empty — it walks up from the session directory to find `.dk/` (then `.git/`), so `cd` into a subdirectory won't split the index.
 
 All options live in [package/README.md](package/README.md).
@@ -267,7 +273,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 node scripts/version.mjs                   # the three versions agree (CI's first gate)
 node --test package/test/prompt.test.mjs   # plugin-shell unit tests (cargo build first)
-node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 75 assertions
+node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 79 assertions
 node scripts/check-maintain.mjs            # maintenance consistency: version lockstep / assertion count / doc budget / reference check
 dk check                                   # whether this repo's index is consistent (CI's last step)
 ```

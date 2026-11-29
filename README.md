@@ -62,7 +62,7 @@ dk 本体是一个 CLI；接进 Harness 时，DSH 用插件，其它 Harness 用
 
 | 你要做的 | 何时需要 |
 | --- | --- |
-| [装 CLI](#装-cli) | 所有场景的第一步 |
+| [装 CLI](#装-cli) | 用 CLI / MCP，或源码装插件时（npm 装插件会自动带二进制） |
 | [接入 DSH](#接入-dsh) | 用 DSH，想让六个工具以原生名出现 |
 | [注册 MCP](#接入其它-harnessmcp) | 用其它支持 MCP 的 Harness |
 | 放一份 `/dk` 技能 | 想要一层软提醒 |
@@ -88,7 +88,13 @@ dk --version
 
 ### 接入 DSH
 
-插件只做三件事：内置拉起 `dk serve`、注册原生工具名、追加一段系统提示词。先装好 CLI，再改 profile：
+插件只做三件事：内置拉起 `dk serve`、注册原生工具名、追加一段系统提示词。装插件二选一：
+
+**从 npm 装（推荐，自动带二进制）** —— 在 DSH 插件管理器里按包名 `dsh-dk` 安装；或在 profile 目录 `npm install dsh-dk`，再把 `"dsh-dk"` 加进 `dsh.profile.bundles`。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust、也不必先装 CLI**。
+
+> 若 npm / pnpm 默认拦截构建脚本（提示 build scripts 被拦），批准一次即可：npm 用 `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`；pnpm（DSH 插件管理器默认）用 `pnpm approve-builds` 勾上 `dsh-dk`；或手动 `node node_modules/dsh-dk/scripts/install-binary.mjs`。离线 / 跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+
+**从源码 / 本机 link 装（开发用）** —— 先 `cargo build --release`（产出 `target/release/dk`），再改 profile：
 
 ```text
 ~/.dsh/profiles/<profile>/package.json
@@ -98,9 +104,9 @@ dk --version
 
 Windows 路径写 `/` 或 JSON 里转义后的双反斜杠，别用单个裸反斜杠。然后在 profile 目录 `pnpm install`，重启 DSH。
 
-两个默认值让换机器也能跑：
+无论哪种装法，两个默认值让换机器也能跑：
 
-- `binary` 留空 —— 先找本仓库的 `target/{release,debug}/dk`，再走 `PATH`。
+- `binary` 留空 —— 依次找本仓库的 `target/{release,debug}/dk`、npm 安装的 `vendor/dk`，再走 `PATH`。
 - `root` 留空 —— 从会话目录向上找 `.dk/`（其次 `.git/`），`cd` 进子目录也不会分裂索引。
 
 全部配置项见 [package/README.md](package/README.md)。
