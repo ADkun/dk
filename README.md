@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">dk —— 轻量代码索引</h1>
+<h1 align="center">dk —— 轻量级仓库索引</h1>
 
 <p align="center">
-  给 AI agent 用的代码索引：一个仓库一份 <code>.dk/map.txt</code>，一行一个文件，<br>
-  写清四件事 —— <b>职责 · 关系 · 契约 · 约束</b>。改代码前查它，改完写回——<b>没有阶段、没有批次、没有审批流</b>。
+  给 AI Agent 用的仓库索引：一个仓库一份 <code>.dk/map.txt</code>，一行一个文件，<br>
+  写清四件事 —— <b>职责 · 关系 · 契约 · 约束</b>。改代码前查它，改完写回。
 </p>
 
 <p align="center"><sub>简体中文 · <a href="README.en.md">English</a></sub></p>
@@ -20,7 +20,7 @@
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.88%2B-orange.svg" alt="Rust 1.88+"></a>
 </p>
 
-> 把「这个仓库长什么样」从每次重新发现，变成一份**可以带走、可以机检**的索引。
+> 把「这个仓库长什么样」从每次重新发现，变成一份**便携的、可机检**的索引。
 
 <p align="center">
   <a href="https://github.com/ADkun/dk/releases/download/v0.3.6/dk-promo.mp4">
@@ -36,7 +36,7 @@
 
 ## 这是什么
 
-dk 不代替 agent 读源码，只回答一个问题：**该读哪个文件，为什么。**
+dk 不代替 agent 读源码，只回答一个问题：**该读哪些文件，为什么。**
 
 一个仓库一份纯文本索引 `.dk/map.txt`，一行一个文件，每行写清四件事 —— **F 职责、R 关系、A 契约、S 约束**。
 
@@ -50,7 +50,7 @@ dk 不代替 agent 读源码，只回答一个问题：**该读哪个文件，�
 
 ## 为什么值得用
 
-大仓库里 agent 改一次代码，成本大头不是读文件，是**找文件**：每次会话都从 grep 开始，把已经弄清的结构再弄清一遍。
+大仓库里 agent 改一次代码，成本大头不是读文件，是**找文件**：每次会话都从 grep 开始，反复把仓库结构重新探索，并且还无法保证覆盖全面。
 
 - **痛点** —— 传统方案（快照、基线、审批、证据链）把「写一行摘要」变成了「跑一遍流程」，边际成本高过重读源码，于是没人维护、索引烂掉。
 - **取舍** —— 一次改动的边际成本，必须低于它省下的搜索成本。所以 dk 只有六个工具、一份纯文本索引、一次写入。
@@ -65,17 +65,17 @@ dk 本体是一个 CLI；接进 Harness 时，DSH 用插件，其它 Harness 用
 | [装 CLI](#装-cli) | 用 CLI / MCP，或源码装插件时（npm 装插件会自动带二进制） |
 | [接入 DSH](#接入-dsh) | 用 DSH，想让六个工具以原生名出现 |
 | [注册 MCP](#接入其它-harnessmcp) | 用其它支持 MCP 的 Harness |
-| 放一份 `/dk` 技能 | 想要一层软提醒 |
+| 放一份 `/dk` 技能 | 想要主动提醒 |
 
 ### 装 CLI
 
-**从 Release 装（推荐）**：到 [Releases](https://github.com/ADkun/dk/releases) 下载 `dk-v<版本>-<target>.zip`（tag 带 `v`，例如 `v0.3.6`），按系统 / 架构挑好解压，把 `dk` / `dk.exe` 放进 `PATH` 里的任一目录，验证：
+1. **从 Release 装（推荐）**：到 [Releases](https://github.com/ADkun/dk/releases) 下载 `dk-v<版本>-<target>.zip`（tag 带 `v`，例如 `v0.3.6`），按系统 / 架构挑好解压，把 `dk` / `dk.exe` 放进 `PATH` 里的任一目录，验证：
 
 ```bash
 dk --version
 ```
 
-**从源码装**：需要 Rust 1.88+（rustup 会把 `~/.cargo/bin` 放进 `PATH`）：
+2. **从源码装**：需要 Rust 1.88+（rustup 会把 `~/.cargo/bin` 放进 `PATH`）：
 
 ```bash
 git clone https://github.com/ADkun/dk.git
@@ -84,17 +84,27 @@ cargo install --path crates/dk --locked
 dk --version
 ```
 
-只想临时试跑、不写进 `PATH`：`cargo build --release --locked`，二进制在 `target/release/dk`（Windows 是 `dk.exe`）。
+3. 只想临时试跑、不写进 `PATH`：`cargo build --release --locked`，二进制在 `target/release/dk`（Windows 是 `dk.exe`）。
 
 ### 接入 DSH
 
-插件只做三件事：内置拉起 `dk serve`、注册原生工具名、追加一段系统提示词。装插件二选一：
+插件只做三件事：
 
-**从 npm 装（推荐，自动带二进制）** —— 在 DSH 插件管理器里按包名 `dsh-dk` 安装；或在 profile 目录 `npm install dsh-dk`，再把 `"dsh-dk"` 加进 `dsh.profile.bundles`。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust、也不必先装 CLI**。
+1. 内置拉起 `dk serve`
+2. 注册原生工具名
+3. 追加一段系统提示词。
 
-> 若 npm / pnpm 默认拦截构建脚本（提示 build scripts 被拦），批准一次即可：npm 用 `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`；pnpm（DSH 插件管理器默认）用 `pnpm approve-builds` 勾上 `dsh-dk`；或手动 `node node_modules/dsh-dk/scripts/install-binary.mjs`。离线 / 跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+装插件二选一：
 
-**从源码 / 本机 link 装（开发用）** —— 先 `cargo build --release`（产出 `target/release/dk`），再改 profile：
+1. **从 npm 装（推荐，自动带二进制）** —— 在 DSH 插件管理器里按包名 `dsh-dk` 安装；或在 profile 目录 `npm install dsh-dk`，再把 `"dsh-dk"` 加进 `dsh.profile.bundles`。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust、也不必先装 CLI**。
+
+> 若 npm / pnpm 默认拦截构建脚本（提示 build scripts 被拦），批准一次即可：
+> npm 用 `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`；
+> pnpm（DSH 插件管理器默认）用 `pnpm approve-builds` 勾上 `dsh-dk`；
+> 或手动 `node node_modules/dsh-dk/scripts/install-binary.mjs`。
+> 离线 / 跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+
+2. **从源码 / 本机 link 装（开发用）** —— 先 `cargo build --release`（产出 `target/release/dk`），再改 profile：
 
 ```text
 ~/.dsh/profiles/<profile>/package.json

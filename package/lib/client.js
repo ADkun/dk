@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
 
 		//#region locales
 		const en = {
-			title: "dk code index",
+			title: "dk repository index",
 			summary: "Configure the dk binary, repository root, system prompt, and call timeout.",
 			description: "Where dk runs from and how the index tools behave. Leave binary and root blank to auto-detect; the rest control the system prompt and per-call timeout.",
 			binary: "dk binary path",
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
 			overridden: "Overridden"
 		};
 		const zh = {
-			title: "dk 代码索引",
+			title: "dk 仓库索引",
 			summary: "配置 dk 二进制、仓库根、系统提示词与调用超时。",
 			description: "决定 dk 从哪里运行、索引工具怎么表现。binary 与 root 留空即自动探测；其余控制系统提示词与单次调用超时。",
 			binary: "dk 二进制路径",

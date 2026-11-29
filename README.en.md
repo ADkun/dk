@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h1 align="center">dk — a lightweight code index</h1>
+<h1 align="center">dk — a lightweight repository index</h1>
 
 <p align="center">
-  A code index for AI agents: one <code>.dk/map.txt</code> per repository, one line per file,<br>
-  capturing four things — <b>responsibility · relations · contracts · constraints</b>. Look it up before you change code; write it back after — <b>no stages, no batches, no approval flow</b>.
+  A repository index for AI Agents: one <code>.dk/map.txt</code> per repository, one line per file,<br>
+  capturing four things — <b>responsibility · relations · contracts · constraints</b>. Look it up before you change code; write it back after.
 </p>
 
 <p align="center"><sub><a href="README.md">简体中文</a> · English</sub></p>
@@ -20,7 +20,7 @@
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.88%2B-orange.svg" alt="Rust 1.88+"></a>
 </p>
 
-> Turn "what this repository looks like" from something rediscovered every session into an index you can **carry around and machine-check**.
+> Turn "what this repository looks like" from something rediscovered every session into a **portable, machine-checkable** index.
 
 <p align="center">
   <a href="https://github.com/ADkun/dk/releases/download/v0.3.6/dk-promo.mp4">
@@ -36,7 +36,7 @@
 
 ## What is dk
 
-dk doesn't read source code for the agent; it answers one question: **which file should I read, and why.**
+dk doesn't read source code for the agent; it answers one question: **which files should I read, and why.**
 
 One plain-text index per repository, `.dk/map.txt`, one line per file, each line capturing four things — **F responsibility, R relations, A contracts, S constraints**.
 
@@ -50,7 +50,7 @@ For the exact meaning of the four fields, see [the next section](#the-card).
 
 ## Why use it
 
-In a large repo, the bulk of an agent's cost of changing code isn't reading files — it's **finding them**: every session starts from grep and re-derives structure you already figured out.
+In a large repo, the bulk of an agent's cost of changing code isn't reading files — it's **finding them**: every session starts from grep, re-exploring the repository structure all over again — and still with no guarantee of full coverage.
 
 - **Pain** — traditional schemes (snapshots, baselines, approvals, evidence chains) turn "write a one-line summary" into "run a whole process", so the marginal cost exceeds rereading the source, nobody maintains it, and the index rots.
 - **Trade-off** — the marginal cost of a change must stay below the search cost it saves. That is why dk has only six tools, one plain-text index, and one write.
@@ -65,17 +65,17 @@ dk itself is a CLI; to wire it into a harness, DSH uses a plugin, and other harn
 | [Install the CLI](#install-the-cli) | For CLI / MCP, or the source plugin install (the npm plugin bundles a binary) |
 | [Wire into DSH](#wire-into-dsh) | On DSH, to get the six tools under their native names |
 | [Register an MCP server](#other-harnesses-mcp) | On any other MCP-capable harness |
-| Drop in a `/dk` skill | To add a layer of soft reminders |
+| Drop in a `/dk` skill | For proactive reminders |
 
 ### Install the CLI
 
-**From Release (recommended):** grab `dk-v<version>-<target>.zip` from [Releases](https://github.com/ADkun/dk/releases) (tags carry a `v`, e.g. `v0.3.6`), pick the archive for your OS/arch and unzip it, put `dk` / `dk.exe` into any directory on your `PATH`, and verify:
+1. **From Release (recommended):** grab `dk-v<version>-<target>.zip` from [Releases](https://github.com/ADkun/dk/releases) (tags carry a `v`, e.g. `v0.3.6`), pick the archive for your OS/arch and unzip it, put `dk` / `dk.exe` into any directory on your `PATH`, and verify:
 
 ```bash
 dk --version
 ```
 
-**From source:** requires Rust 1.88+ (rustup puts `~/.cargo/bin` on your `PATH`):
+2. **From source:** requires Rust 1.88+ (rustup puts `~/.cargo/bin` on your `PATH`):
 
 ```bash
 git clone https://github.com/ADkun/dk.git
@@ -84,17 +84,27 @@ cargo install --path crates/dk --locked
 dk --version
 ```
 
-Just want to try it without touching `PATH`? Run `cargo build --release --locked`; the binary lands at `target/release/dk` (`dk.exe` on Windows).
+3. Just want to try it without touching `PATH`? Run `cargo build --release --locked`; the binary lands at `target/release/dk` (`dk.exe` on Windows).
 
 ### Wire into DSH
 
-The plugin does only three things: launch `dk serve` for you, register the native tool names, and append a system prompt. Install the plugin one of two ways:
+The plugin does only three things:
 
-**From npm (recommended — bundles the binary)** — install `dsh-dk` by name from the DSH plugin manager; or `npm install dsh-dk` in your profile directory and add `"dsh-dk"` to `dsh.profile.bundles`. On install, `postinstall` downloads the platform's `dk` binary from [GitHub Releases](https://github.com/ADkun/dk/releases) into `vendor/` — **no Rust and no separate CLI install needed**.
+1. launch `dk serve` for you
+2. register the native tool names
+3. append a system prompt.
 
-> If npm / pnpm blocks build scripts by default (you'll see a build-scripts warning), approve it once: npm with `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`; pnpm (the DSH plugin manager default) with `pnpm approve-builds` and tick `dsh-dk`; or run `node node_modules/dsh-dk/scripts/install-binary.mjs` manually. Offline / skip the download with `DK_SKIP_DOWNLOAD=1`.
+Install the plugin one of two ways:
 
-**From source / local link (for development)** — run `cargo build --release` first (produces `target/release/dk`), then edit your profile:
+1. **From npm (recommended — bundles the binary)** — install `dsh-dk` by name from the DSH plugin manager; or `npm install dsh-dk` in your profile directory and add `"dsh-dk"` to `dsh.profile.bundles`. On install, `postinstall` downloads the platform's `dk` binary from [GitHub Releases](https://github.com/ADkun/dk/releases) into `vendor/` — **no Rust and no separate CLI install needed**.
+
+> If npm / pnpm blocks build scripts by default (you'll see a build-scripts warning), approve it once:
+> npm with `npm install-scripts approve dsh-dk && npm rebuild dsh-dk`;
+> pnpm (the DSH plugin manager default) with `pnpm approve-builds` and tick `dsh-dk`;
+> or run `node node_modules/dsh-dk/scripts/install-binary.mjs` manually.
+> Offline / skip the download with `DK_SKIP_DOWNLOAD=1`.
+
+2. **From source / local link (for development)** — run `cargo build --release` first (produces `target/release/dk`), then edit your profile:
 
 ```text
 ~/.dsh/profiles/<profile>/package.json

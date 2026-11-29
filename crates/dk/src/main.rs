@@ -12,7 +12,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "dk", version, about = "轻量代码索引：边际成本只有一次 dk_put")]
+#[command(
+    name = "dk",
+    version,
+    about = "轻量级仓库索引：边际成本只有一次 dk_put"
+)]
 struct Cli {
     /// 仓库根目录
     #[arg(short = 'C', long, global = true, default_value = ".")]

@@ -1,5 +1,5 @@
 /**
- * dsh-dk — 把 dk 代码索引接进 DSH（SPEC §9.3）。
+ * dsh-dk — 把 dk 仓库索引接进 DSH（SPEC §9.3）。
  *
  * 只做三件事：内置拉起 dk serve、把六个工具注册成原生名、追加一段系统提示词。
  * 不注册任何钩子，没有业务逻辑，只有转发——所有行为都来自 dk serve 的 NDJSON。
@@ -21,7 +21,7 @@ const DEFAULTS = { root: '', binary: 'dk', prompt: true, callTimeoutMs: 120000 }
 
 /** 唯一常驻的自动提醒。只描述动作，不出现任何 harness 工具名（SPEC 公理 A5）。 */
 const GUIDANCE =
-  '若这个仓库有 .dk/map.txt（dk 代码索引：一行一文件，写职责 / 关系 / 契约 / 约束），'
+  '若这个仓库有 .dk/map.txt（dk 仓库索引：一行一文件，写职责 / 关系 / 契约 / 约束），'
   + '改代码前先 dk_map（给任务描述）或 dk_get（给路径），不要搜完就动手；'
   + '改完用 dk_put 把改过的文件写回（F、R 必写，A、S 没有就省）；'
   + '卡片与源码对不上（stale）就先重读源码再重写。'
@@ -282,7 +282,7 @@ const SPECS = [
   {
     name: 'dk_init',
     concurrency: false,
-    description: '初始化本仓库的代码索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。'
+    description: '初始化本仓库的索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。'
       + '人触发的动作，不写卡片。',
     parameters: {
       type: 'object',
@@ -295,7 +295,7 @@ const SPECS = [
   {
     name: 'dk_map',
     concurrency: true,
-    description: '查代码索引：给 task 拿最相关的几张卡片（每张含 职责/关系/契约/约束），也可给 paths 或 dir 直接取；'
+    description: '查仓库索引：给 task 拿最相关的几张卡片（每张含 职责/关系/契约/约束），也可给 paths 或 dir 直接取；'
       + '不给参数时给目录树。索引没建完时默认拒绝给残缺结果，只回一份 incomplete 清单——真想读就传 allow_partial:true 拿走结果，不要替那个仓库补卡；'
       + '只覆盖当前仓库：paths / dir 只认库内相对路径，库外一律报错；'
       + '要看别的仓库的源码，用 dk -C <目录> map <任务描述> 只读查看（它回 incomplete 就加 --allow-partial），不要切过去写卡。'

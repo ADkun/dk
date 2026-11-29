@@ -1,7 +1,7 @@
 {
   "name": "dsh-dk",
   "version": "0.3.13",
-  "description": "把 dk 代码索引接进 DSH：内置拉起 dk serve、注册六个原生工具、追加一段系统提示词。",
+  "description": "把 dk 仓库索引接进 DSH：内置拉起 dk serve、注册六个原生工具、追加一段系统提示词。",
   "type": "module",
   "main": "./index.js",
   "icon": "logo.svg",
@@ -51,7 +51,7 @@
     }
   },
   "meta": {
-    "title": "dk 代码索引",
+    "title": "dk 仓库索引",
     "description": "让 dk 的六个索引工具（dk_map / dk_get / dk_put / dk_sweep / dk_init / dk_check）以原生工具名出现，并自动拉起 dk serve 子进程。不注册任何钩子。"
   }
 }

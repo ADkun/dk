@@ -59,7 +59,7 @@ fn answer(store: &Store, req: &Value) -> Option<Value> {
             "protocolVersion": negotiate(req),
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "dk", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "本仓库有一份代码索引。改代码前先 dk_map 或 dk_get 看卡片，改完用 dk_put 写回改过的文件。卡片是导航，源码仍是事实。",
+            "instructions": "本仓库有一份索引。改代码前先 dk_map 或 dk_get 看卡片，改完用 dk_put 写回改过的文件。卡片是导航，源码仍是事实。",
         })),
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({"tools": tool_specs()})),
@@ -120,7 +120,7 @@ fn tool_specs() -> Value {
     json!([
         {
             "name": "dk_init",
-            "description": "初始化本仓库的代码索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。人触发的动作，不写卡片。",
+            "description": "初始化本仓库的索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。人触发的动作，不写卡片。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -131,7 +131,7 @@ fn tool_specs() -> Value {
         },
         {
             "name": "dk_map",
-            "description": "查代码索引：给 task 拿最相关的几张卡片（每张含 职责/关系/契约/约束），也可给 paths 或 dir 直接取；不给参数时给目录树。索引没建完时默认拒绝给残缺结果，只回一份 incomplete 清单——真想读就传 allow_partial:true 拿走结果，不要替那个仓库补卡；只覆盖当前仓库：paths / dir 只认库内相对路径，库外一律报错；要看别的仓库的源码，用 dk -C <目录> map <任务描述> 只读查看（它回 incomplete 就加 --allow-partial），不要切过去写卡。confidence 只说词面是怎么对上的（surface/fallback/none），不是「答案在里面」；matched 里 hit 是首张卡踩中的查询词、of 是分母（只数本仓出现过、且不是过半卡片都有的词），absent 是本仓一张卡都没有的词——hit 少而 absent 多说明该换词或给 paths，不是问法不好。of=0 时 hit 必为空（分母里没有有判别力的词），看 weak_n/absent_n 才知道是哪一类。命中不等于答案。task 传空字符串、paths 传空数组都报错——成功但空的结果等于没问。",
+            "description": "查仓库索引：给 task 拿最相关的几张卡片（每张含 职责/关系/契约/约束），也可给 paths 或 dir 直接取；不给参数时给目录树。索引没建完时默认拒绝给残缺结果，只回一份 incomplete 清单——真想读就传 allow_partial:true 拿走结果，不要替那个仓库补卡；只覆盖当前仓库：paths / dir 只认库内相对路径，库外一律报错；要看别的仓库的源码，用 dk -C <目录> map <任务描述> 只读查看（它回 incomplete 就加 --allow-partial），不要切过去写卡。confidence 只说词面是怎么对上的（surface/fallback/none），不是「答案在里面」；matched 里 hit 是首张卡踩中的查询词、of 是分母（只数本仓出现过、且不是过半卡片都有的词），absent 是本仓一张卡都没有的词——hit 少而 absent 多说明该换词或给 paths，不是问法不好。of=0 时 hit 必为空（分母里没有有判别力的词），看 weak_n/absent_n 才知道是哪一类。命中不等于答案。task 传空字符串、paths 传空数组都报错——成功但空的结果等于没问。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
