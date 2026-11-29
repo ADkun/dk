@@ -215,12 +215,13 @@ Cargo.toml@…: F:workspace: two crates with one release profile | R:crates/dk/C
 ## CLI
 
 ```text
-init    sweep   check   get   put   map   tokens   serve   mcp
+init    sweep   check   get   put   map   tokens   config   serve   mcp
 ```
 
 - `serve` — NDJSON, one frame per line `{id,tool,args}` → `{id,ok,result|error}` (the DSH plugin and custom harnesses use this)
 - `mcp` — MCP stdio server (JSON-RPC 2.0), for direct registration with MCP-capable agents
 - `tokens` — report card volume and a token estimate, to judge whether the index has grown too expensive and needs splitting
+- `config` — with no args: print the six `limits` defaults of `.dk/config.json`, an example, and this repo's effective thresholds; `config a=450 total=1000` writes the given keys back (validates key names and non-negative integers; bad JSON errors out without overwriting) — tune thresholds with this command instead of hand-editing JSON; a bad config is flagged in `dk check`'s suggestions section
 - `-C <dir>` — pin the repo root, defaulting to the current directory. dk never walks up on its own — walking up is the shell's job (see [package/README.md](package/README.md))
 
 ## Three hard boundaries
