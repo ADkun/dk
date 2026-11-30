@@ -110,7 +110,7 @@ npm publish --registry=https://registry.npmjs.org   # 账号开了 2FA 就加 --
 | 现象 | 原因 | 怎么办 |
 | --- | --- | --- |
 | `failed to remove target/release/dk.exe … (os error 5)` | 常驻的 `dk serve` 占着二进制 | 先 `Stop-Process -Name dk -Force` 再编 |
-| macOS 的 job 被 cancelled 或一直 queued | `macos-13` / `macos-14` 已下线 | 用 `macos-15`（arm64）与 `macos-15-intel`（x64） |
+| `macos-15`（arm64）job 一直 queued / 约 15 分钟后 cancelled | ARM runner 偶发不可用（v0.3.15 的 CI 与 Release 各踩一次）；`macos-13` / `macos-14` 已下线，`macos-latest` 也会踩坑 | CI 与 Release 都固定 `macos-15-intel`；aarch64 产物在该 runner 上用 `--target aarch64-apple-darwin` 交叉编译。v0.3.14 在 ARM runner 成功过，但别赌它恢复 |
 | `actions/*` 报 Node 20 deprecated | 只是注解，GitHub 已强制 Node 24 | 忽略；升 action 主版本是另一件事 |
 | `api.github.com` TLS handshake timeout | 偶发 | 重试；`gh release edit` 尤其如此 |
 | `dk check` 把临时目录里的东西算成未建卡 | `_tmp` 在仓库里就受管 | 临时目录放 `$env:TEMP`，别放仓库内 |
