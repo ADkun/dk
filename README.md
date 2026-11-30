@@ -221,7 +221,7 @@ init    sweep   check   get   put   map   tokens   config   serve   mcp
 - `serve` —— NDJSON，一行一帧 `{id,tool,args}` → `{id,ok,result|error}`（DSH 插件与自建 harness 走这个）
 - `mcp` —— MCP stdio 服务器（JSON-RPC 2.0），给支持 MCP 的 agent 直接注册
 - `tokens` —— 统计卡片体量与 token 估算，判断索引是否已经贵到该拆
-- `config` —— 无参：打印 .dk/config.json 的 limits 六键默认值、示例与本仓生效阈值；`config a=450 total=1000`：把给定键写回（校验键名与非负整数，坏 JSON 报错不覆盖）——调阈值走这条命令，不必手改 JSON；坏配置会在 dk check 的建议段提醒
+- `config` —— 无参：打印 .dk/config.json 的 limits 六键默认值、示例与本仓生效阈值；`config a=450 total=1000`：把给定键写回（校验键名与非负整数，坏 JSON 报错不覆盖）——调阈值走这条命令，不必手改 JSON；要写原因只放顶层 `_note`（字符串），它不参与阈值，别塞进 limits 或自造下划线键；坏配置会在 dk check 的建议段提醒
 - `-C <dir>` —— 指定仓库根，默认当前目录。dk 自己不上溯——上溯是壳的职责（见 [package/README.md](package/README.md)）
 
 ## 三条硬边界

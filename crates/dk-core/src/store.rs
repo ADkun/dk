@@ -139,9 +139,18 @@ impl Limits {
             return (limits, warns);
         };
         for k in obj.keys() {
+            if k == "_note" {
+                if !obj["_note"].is_string() {
+                    warns.push(
+                        ".dk/config.json 顶层 `_note` 需为字符串（只写原因，不参与阈值），已忽略"
+                            .to_string(),
+                    );
+                }
+                continue;
+            }
             if k != "limits" {
                 warns.push(format!(
-                    ".dk/config.json 含未知顶层键 `{k}`（只认 `limits`），已忽略"
+                    ".dk/config.json 含未知顶层键 `{k}`（说明请写顶层 `_note`；阈值只认 `limits`），已忽略"
                 ));
             }
         }
@@ -214,6 +223,9 @@ pub fn limits_schema_help() -> String {
         out.push_str(&format!("  {k:<12}{v:>6}   {meaning}\n"));
     }
     out.push_str("\n示例：.dk/config.json = {\"limits\":{\"a\":450,\"total\":1000}}\n");
+    out.push_str(
+        "说明：可选顶层 `_note`（字符串）只写为什么这样配阈值，不参与阈值；其它顶层键与 limits 里的未知键仍告警。\n",
+    );
     out.push_str(
         "f / a / s / r_items / total 是软门：超了只在「建议（不阻断）」里提示，不阻断、不进 is_clean；sweep_batch 是批量大小。\n",
     );
@@ -971,7 +983,7 @@ mod tests {
         fs::create_dir_all(root.join(".dk")).unwrap();
         fs::write(
             root.join(".dk/config.json"),
-            r#"{"note":"keep","limits":{"s":111}}"#,
+            r#"{"_note":"keep","limits":{"s":111}}"#,
         )
         .unwrap();
         let mut s = Store::open(&root).unwrap();
@@ -981,12 +993,64 @@ mod tests {
         assert_eq!(v["limits"]["a"], 450);
         assert_eq!(v["limits"]["total"], 1000);
         assert_eq!(v["limits"]["s"], 111, "未指定的旧键应保留");
-        assert_eq!(v["note"], "keep", "其它顶层键应保留");
+        assert_eq!(v["_note"], "keep", "顶层说明应保留");
         s.reload_config();
         assert_eq!(s.limits().a, 450);
+        assert!(
+            s.config_warnings().is_empty(),
+            "顶层字符串 `_note` 不该告警"
+        );
         // 坏 JSON：报错而不是把用户别的内容冲掉
         fs::write(root.join(".dk/config.json"), "{ not json ]").unwrap();
         assert!(s.set_limits(&[("a", 1)]).is_err(), "坏 JSON 应报错不覆盖");
+    }
+
+    /// `_note` 是顶层说明的唯一写法：字符串可用、非字符串与 limits._note 仍告警。
+    #[test]
+    fn note_key_is_documented_not_a_threshold() {
+        let root = tmp("store_note_key");
+        fs::create_dir_all(root.join(".dk")).unwrap();
+
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"_note":"a=500 是本仓自然断点","limits":{"a":500}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.limits().a, 500);
+        assert!(
+            s.config_warnings().is_empty(),
+            "顶层字符串 `_note` 不该告警"
+        );
+
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"_note":123,"limits":{"a":501}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.limits().a, 501);
+        assert_eq!(s.config_warnings().len(), 1);
+        assert!(s.config_warnings()[0].contains("`_note` 需为字符串"));
+
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"_limits":{},"limits":{"a":502}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.config_warnings().len(), 1);
+        let w = &s.config_warnings()[0];
+        assert!(w.contains("说明请写顶层 `_note`") && w.contains("阈值只认 `limits`"));
+
+        fs::write(
+            root.join(".dk/config.json"),
+            r#"{"limits":{"_note":"x","a":503}}"#,
+        )
+        .unwrap();
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.config_warnings().len(), 1);
+        assert!(s.config_warnings()[0].contains("limits._note 需为非负整数"));
     }
 
     /// R 里写成库外路径时只给 warning、不拒收；但「库外」必须真被认出来——

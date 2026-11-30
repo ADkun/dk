@@ -21,6 +21,7 @@ description: 把 dk 的用法强制注入当前对话：用户发现模型改了
 - 移动或改名文件：先 `shell mv` 到新路径，再 `dk_put {path: 新路径, from: 旧路径}`——保留 F/R/A/S、自动改写全库指向旧路径的 R；别只 mv 文件不更新索引。
 - 只是删卡、又不想让文件被赶出受管范围（文件还在仓库里）：`dk_put {path, remove: true}`——删卡但不写 `.dkignore`；确实不该建卡的才用 `skip: true`。
 - 不确定一批改动的影响时，`dk_put` 带 `dry_run: true` 先看 added/updated/removed，再落盘。
+- 调 .dk/config.json 的阈值用 `dk config 键=值`；要写原因只放顶层 `_note`（字符串），`limits` 仍是唯一生效段，不造别的下划线键。
 
 **别做**
 - 不要编造哈希、行号或字段值——工具会自己算。
