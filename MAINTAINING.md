@@ -72,6 +72,7 @@ gh run list --limit 3
 gh release view v0.3.6
 ```
 
+- **升号先更新锁文件**：三处版本号和 `SPEC.md` 改完后跑 `cargo update -p dk -p dk-core`，让 `Cargo.lock` 跟上。漏了这步，八条门禁里带 `--locked` 的会报 `cannot update the lock file`。
 - **正文不许手写**：`scripts/release-notes.mjs` 从变更记录那一格生成，按圈号切成条目（一条变更一行）。
   要改正文就改 `SPEC.md` 那一格，两处维护必然对不上——首发那次就漏了半截。
 - **跑坏了不用挪 tag**：`gh workflow run release.yml --ref main -f tag=v0.3.6`。
@@ -101,7 +102,7 @@ npm publish --registry=https://registry.npmjs.org   # 账号开了 2FA 就加 --
 ```
 
 - 版本号不用另改：`package/package.json` 已在 `scripts/version.mjs` 的三处同号里，与 tag 一致（`release.yml` 的 verify 守着）。
-- 发完必核：干净目录 `npm install dsh-dk@<版本>`，批准构建脚本后应得 `vendor/dk.exe`，`--version` 与 tag 一致。
+- 发完必核：干净目录 `npm install dsh-dk@<版本>`，应得 `vendor/dk.exe`，`--version` 与 tag 一致。若 npm 报 `install-scripts ... blocked`（新版 npm 默认不跑未批准的构建脚本），先 `npm install-scripts approve dsh-dk` 再 `npm rebuild dsh-dk`，脚本才会去 Release 下载 zip。
 - 2FA 两种凭据别混：**发布**可用「Bypass 2FA」的 granular token；而 `npm unpublish` 这类敏感操作，npm 明确禁止 bypass-2FA 的 granular token 执行，要先 `npm login` 拿到走 2FA 的凭据再操作。
 
 ## 4. 已知会绊人的地方
