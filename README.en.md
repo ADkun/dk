@@ -42,7 +42,7 @@ One plain-text index per repository, `.dk/map.txt`, one line per file, each line
 
 The loop has exactly three steps:
 
-1. **Before you change code** — `dk_map` finds the files to read for a task; if you already know the path, `dk_get` pulls the full card.
+1. **Find what to read** — `dk_map` finds the files to read for a task; if you already know the path, `dk_get` pulls the full card. Before editing a file, use `dk_get` again to see R (what else to consider) and freshness.
 2. **After you change it** — `dk_put` writes the touched files back; source fingerprints are recomputed automatically.
 3. **Wrap-up / CI** — `dk_check` runs a full health check: coverage, staleness, dangling cards and broken lines, all at once.
 
@@ -192,8 +192,8 @@ One implementation, three shells (CLI / MCP / DSH plugin) over the NDJSON entry 
 | --- | --- | --- |
 | `dk_init` | Create `.dk/` and `.dkignore`, write the AGENTS.md managed block | Once, human-triggered; writes no cards |
 | `dk_sweep` | List files still missing a card (paths + machine traits, no source) | Batch through a build-out |
-| `dk_map` | Search cards by task; no arg gives the directory tree | **First step before changing code** |
-| `dk_get` | Full card by path, plus same-directory siblings and freshness | You already know which file to change |
+| `dk_map` | Search cards by task; no arg gives the directory tree | When finding which files to read; don't fall back to searching first |
+| `dk_get` | Full card by path, plus same-directory siblings and freshness | Known path — get it; before changing a file, check R and freshness |
 | `dk_put` | Write cards: `{entries:[{path,F,R,A,S}]}`, hashes computed for you; rename via `from`, delete via `remove`/`skip`, `dry_run` to preview a batch | Write back right after a change |
 | `dk_check` | Full health check: coverage, staleness, dangling cards, broken lines, bad R, plus soft-gate warnings and repairable broken lines (`--fix` re-signs in place) | Before wrap-up / in CI |
 
@@ -221,7 +221,7 @@ init    sweep   check   get   put   map   tokens   config   serve   mcp
 - `serve` — NDJSON, one frame per line `{id,tool,args}` → `{id,ok,result|error}` (the DSH plugin and custom harnesses use this)
 - `mcp` — MCP stdio server (JSON-RPC 2.0), for direct registration with MCP-capable agents
 - `tokens` — report card volume and a token estimate, to judge whether the index has grown too expensive and needs splitting
-- `config` — with no args: print the six `limits` defaults of `.dk/config.json`, an example, and this repo's effective thresholds; `config a=450 total=1000` writes the given keys back (validates key names and non-negative integers; bad JSON errors out without overwriting) — tune thresholds with this command instead of hand-editing JSON; a bad config is flagged in `dk check`'s suggestions section
+- `config` — with no args: print the six `limits` defaults of .dk/config.json, an example, and this repo's effective thresholds; `config a=450 total=1000` writes the given keys back (validates key names and non-negative integers; bad JSON errors out without overwriting) — tune thresholds with this command instead of hand-editing JSON; a bad config is flagged in `dk check`'s suggestions section
 - `-C <dir>` — pin the repo root, defaulting to the current directory. dk never walks up on its own — walking up is the shell's job (see [package/README.md](package/README.md))
 
 ## Three hard boundaries
@@ -284,8 +284,8 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 node scripts/version.mjs                   # the three versions agree (CI's first gate)
 node --test package/test/prompt.test.mjs   # plugin-shell unit tests (cargo build first)
-node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 79 assertions
-node scripts/check-maintain.mjs            # maintenance consistency: version lockstep / assertion count / doc budget / reference check
+node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 80 assertions
+node scripts/check-maintain.mjs            # maintenance consistency: version lockstep / assertion count / doc budget / reference check / prompt alignment / doc map
 dk check                                   # whether this repo's index is consistent (CI's last step)
 ```
 

@@ -156,6 +156,9 @@ const a5 = (s) => !/read|write|edit|ask_user/.test(String(s).replace(/dk_\w+/g, 
 ok('A5：六条工具描述都不含 harness 工具名', EXPECT.every(n => a5(tools.get(n).description || '')),
   'dk:' + EXPECT.filter(n => !a5(tools.get(n).description || '')).join(','))
 ok('A5：SKILL 也不含 harness 工具名（扣掉 dk_* 后）', a5(skill))
+ok('两层提示词都把「找该读的（dk_map）」与「改某个文件前」拆成两个时机',
+  /找该读的文件.*dk_map/.test(promptText) && /改某个文件前.*dk_get.*R.*新鲜度/.test(promptText)
+  && /找该读的文件.*dk_map/.test(skill) && /改某个文件前.*dk_get.*R.*新鲜度/.test(skill))
 
 const exec = { agent: {}, signal: undefined }
 

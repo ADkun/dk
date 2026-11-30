@@ -1,4 +1,4 @@
-# dk — 代码认知层（SPEC v0.3.13）
+# dk — 代码认知层（SPEC v0.3.14）
 
 > 一行一张卡，一次写入一次收获。**任意体量的项目，AOCI 级治理能力，零重建成本。**
 > Rust · 不依赖 git · 不依赖 harness · 单文件分发
@@ -335,14 +335,16 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 | **L2 系统提示词** | DSH 插件注入一段（§9.3） | 弱，随 harness | 常驻约 300 字（见 `package/index.js` 的 `GUIDANCE`；其中两个分句是跨库：怎么读、读不了怎么只读） |
 | **L3 SKILL** | `/dk`，用户手动调用；源是 `skills/dk/SKILL.md`，DSH 读的是装到 `~/.dsh/skills/dk/` 的**副本**（复制不是链接，改完要手动同步，否则线上静默落后） | **强**，因为它把纪律重新摆到最新位置 | 不常驻，用户按需 |
 
+MCP 壳另在 `initialize.instructions` 里带同一纪律，是 L2 的另一种载体，不另算一层。
+
 AGENTS.md 受管块内容（不得出现 harness 工具名，见 A5）：
 
 ```
 <!-- dk:begin -->
 本仓库有索引 .dk/map.txt（一行一文件：职责 / 关系 / 契约 / 约束）。
-· 改代码前：先 dk_map {task} 或 dk_get {paths}，不要搜完就动手。
+· 找该读的文件：dk_map {task} 按任务查，已知路径就 dk_get {paths}；别搜完才动手。
+· 改某个文件前：先 dk_get 看 R（连带要看的文件）与新鲜度；卡 stale 就先重读源码再改。
 · 改完：dk_put 写回你改过的文件（F、R 必写；A、S 没有就省）。
-· 卡与源码对不上（stale）：先重读源码，再重写卡。
 <!-- dk:end -->
 ```
 
@@ -445,7 +447,7 @@ dk/
   scripts/                   # 发版用的小脚本（零依赖 node）
     version.mjs              # 三处版本号必须同号；--expect <tag> 给发版把关
     release-notes.mjs        # Release 正文 ⇐ SPEC §12 的那一行（按圈号切成条目）
-    check-maintain.mjs       # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查
+    check-maintain.mjs       # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查 / 提示词同形 / 文档地图
   .github/workflows/
     ci.yml                   # 门禁：版本号与文档机检 → 三平台 fmt·clippy·test·build·e2e → 索引自检
     release.yml              # 打 tag 发版：四目标构建、打包、SHA256SUMS、gh release create
@@ -472,7 +474,7 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 |---|---|---|
 | **内置拉起** | `apply()` 时 spawn `dk serve`，进程死了自动重启 | 用户不需要配 `.mcp.json`、不需要自己起进程 |
 | **原生工具名** | 把六个工具注册成 `dk_map` 而非 `mcp__xxx__dk_map` | 名字短、提示词干净 |
-| **系统提示词** | 可开关（默认开），追加**条件式**提示：仓库有 `.dk/map.txt` 时改代码前先 `dk_map` 或 `dk_get`，没有就别擅自建、先问用户；末尾再收两句跨库读法——要看的目录有 `.dk` 就用 `dk -C <目录> map <任务描述>` 只读查看，别切过去写卡；它回 `incomplete` 就加 `--allow-partial` 只读拿走结果，别去补卡；探测到绝对路径时，段末再点名一句「上面说的 dk 就是这个二进制」，**路径一律写正斜杠**（反斜杠那串粘进 Git Bash 会被当成转义，实测 exit 127，人只会以为路径错了而退回 PATH 上的旧 `dk`） | 唯一常驻的自动提醒；写成条件句是因为它出现在**任何**会话里（含非代码仓库），陈述句在那些场景是假话；跨库那句治的是「明明有索引却直接搜文件」与「切过去把卡写进别人仓库」，命令必须带 `<任务描述>`——不带只回目录树，模型跑一次拿不到卡片就会退回搜文件；`--allow-partial` 那句治的是「索引不全时被推去补别人的卡」；点名二进制治的是「照抄落到旧版本」——本机 PATH 上是 0.2.7，旧的 `next` 还在教「先 dk_sweep 补卡」，而命令成功退出，看不出问题 |
+| **系统提示词** | 可开关（默认开），追加**条件式**提示：仓库有 `.dk/map.txt` 时用 `dk_map`/`dk_get` 找该读的文件、改某个文件前先 `dk_get` 看 R 与新鲜度，没有就别擅自建、先问用户；末尾再收两句跨库读法——要看的目录有 `.dk` 就用 `dk -C <目录> map <任务描述>` 只读查看，别切过去写卡；它回 `incomplete` 就加 `--allow-partial` 只读拿走结果，别去补卡；探测到绝对路径时，段末再点名一句「上面说的 dk 就是这个二进制」，**路径一律写正斜杠**（反斜杠那串粘进 Git Bash 会被当成转义，实测 exit 127，人只会以为路径错了而退回 PATH 上的旧 `dk`） | 唯一常驻的自动提醒；写成条件句是因为它出现在**任何**会话里（含非代码仓库），陈述句在那些场景是假话；跨库那句治的是「明明有索引却直接搜文件」与「切过去把卡写进别人仓库」，命令必须带 `<任务描述>`——不带只回目录树，模型跑一次拿不到卡片就会退回搜文件；`--allow-partial` 那句治的是「索引不全时被推去补别人的卡」；点名二进制治的是「照抄落到旧版本」——本机 PATH 上是 0.2.7，旧的 `next` 还在教「先 dk_sweep 补卡」，而命令成功退出，看不出问题 |
 
 **提示词靠依赖注入等就绪，不靠一次性探测。** `apply()` 可能跑在 `dsh-system-prompt` 之前，
 那一刻 `ctx.get('systemPrompt')` 是 `undefined`；照旧写法会静默跳过、此后永不重试，表现为
@@ -543,7 +545,7 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 | 怎么改与怎么发 | `MAINTAINING.md` | 改了 X 必须同步哪几处、CI/发版怎么操作 | 维护者 |
 | agent 要守什么 | `AGENTS.md` | 五条红线、提交前八条命令 | agent（根入口） |
 
-规则只有一条：**同一句话只在一个地方存在，其它地方给指针。** 判据也要能被执行——版本三处同号、断言总数、文档预算（`AGENTS.md` ≤200 行、`MAINTAINING.md` ≤160 行）、引用可查、每个 `.md` 在文档地图里有一席之地，全部由 `scripts/check-maintain.mjs` 判、进 CI 的 `meta` job；判不了的（比如「一处事实一个家」）才留给评审。
+规则只有一条：**同一句话只在一个地方存在，其它地方给指针。** 判据也要能被执行——版本三处同号、断言总数、文档预算（`AGENTS.md` ≤200 行、`MAINTAINING.md` ≤160 行）、引用可查、提示词同形（L1 三处逐字同 + 两个时机都带 `dk_map`）、每个 `.md` 在文档地图里有一席之地，全部由 `scripts/check-maintain.mjs` 判、进 CI 的 `meta` job；判不了的（比如「一处事实一个家」）才留给评审。
 
 ---
 
@@ -633,13 +635,13 @@ MCP 壳（`dk mcp`）冒烟：喂 `initialize` / `notifications/initialized` / `
 
 DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH，按插件契约伪造
 `ctx.tools.register` / `ctx.effect` / `ctx.get('workingDirectory')` / `ctx.get('systemPrompt')`），
-**79 条断言全过**（另有 12 条逐工具检查只计失败、不进 79 这个数）：
+**80 条断言全过**（另有 12 条逐工具检查只计失败、不进 80 这个数）：
 
 | 组 | 断言 |
 |---|---|
 | 元信息 | `name=dsh-dk`；`inject` 只要 `['tools']`；无 schemastery 时不抛错 |
 | 工具注册 | 六个工具按原生名注册；都有 `parameters` 与 `output.render`；写工具 `isConcurrencySafe` 为假、读工具为真 |
-| 提示词 | 只加一段、`order=11500`、文案里点名 `dk_map`/`dk_put`、末尾带跨库读法（`dk -C <目录> map <任务描述>` 只读、不切过去写卡；不带任务描述只回目录树，故命令必须带）、**不含任何 harness 工具名**（正则扣掉 `dk_*` 后无 read/write/edit/ask_user）；点名**实跑的那个二进制**（PATH 上的 `dk` 可能是旧版本，照抄会拿到旧语义） |
+| 提示词 | 只加一段、`order=11500`、文案里点名 `dk_map`/`dk_put`、把「找该读的文件」与「改某个文件前先 dk_get 看 R 与新鲜度」拆成两个时机、末尾带跨库读法（`dk -C <目录> map <任务描述>` 只读、不切过去写卡；不带任务描述只回目录树，故命令必须带）、**不含任何 harness 工具名**（正则扣掉 `dk_*` 后无 read/write/edit/ask_user）；点名**实跑的那个二进制**（PATH 上的 `dk` 可能是旧版本，照抄会拿到旧语义） |
 | 三处声明不许漂 | 六个工具的描述在插件（`SPECS`）与 `dk mcp`（`tool_specs`）两侧**逐字相同**（起一个真 `dk mcp` 收 `tools/list` 对拍；v0.3.3 实测曾差 38 字）；`dk_map` 描述与提示词里的跨库命令都带 `<任务描述>`；A5 覆盖**六条工具描述与 SKILL**，不只提示词 |
 | 第三层 SKILL | `skills/dk/SKILL.md` 的跨库命令与提示词同形（含 `<任务描述>`）、建库前先问人（不在别人的仓库里 `dk_init`） |
 | 库外路径 | `dir`/`paths` 的 `..` 与绝对路径**报错**（原来 `dir` 回 `count:0`、`paths` 回 `uncarded`，都是假话）；`dir:"."` 给整个仓库；`dk_get` 同样拒；`paths:"."` 与带行号（`SPEC.md:12`）也报错并各自指路（整库用 `dir`、行号留到读源码时）；未知参数 `root` 的报错给出路；没索引的目录 hint 讲清 `-C` 要指仓库根且不复读「执行 dk init」；**目录、拼错的文件名、不存在的 `dir` 同样是假话**——`get crates` 报「这是目录」、`get src/alhpa.rs` 报「磁盘上没有它」、`dir:"nope"` 报「只认库内已存在的目录」，都不再回 `uncarded` / `count:0` |
@@ -819,3 +821,4 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 | 2026-11-29 | **v0.3.11：让长驻进程的 .dk/config.json 与 CLI 同频（每请求重读）**——`Store` 新增 `reload_config()`（按磁盘上的 `.dk/config.json` 重算 `limits` 与 `config_warnings`）；`dk serve` 的 NDJSON 循环与 `dk mcp` 的 JSON-RPC 循环在每个请求前各调一次，`main` 里 store 改 `mut`。此前 `Store::open` 在进程启动读一次配置、`serve`/`mcp` 全程复用同一 Store，config 被缓存；而两者每请求都重读 map.txt（`store.load()`）——索引是活的、config 是死的。CLI 每次新进程本就重读，于是长驻路径与 CLI 对同一份 config 给出两种结果。修法是让 config 与 map.txt 同生命周期（读时就读、不存快照）：改配置无需重启 `dk serve`，DSH 工具与终端 CLI 行为一致。新增单测 `reload_config_reflects_file_changes_without_reopening`（单测 72→73）。 | 一致性优先：一个配置文件只能有一个「读的时刻」——按需读；把配置缓存在进程启动那一刻，等于给同一文件造了第二个真相，且长驻进程可能数天不重启，改配置永不生效。不选文件监听（notify/线程）——按请求读一个通常不存在的小文件近乎零成本，且不新增依赖（§0 少依赖）。
 | 2026-11-29 | **v0.3.12：`dk config` 从只读变可写——调阈值不再手改 .dk/config.json**——① `Store::set_limits` 读现有 config 对象、只覆盖给定 `limits` 键、保留其它键，漂亮打印后落盘（坏 JSON 报错不覆盖，不把用户别的内容冲掉）；② CLI `dk config KEY=VALUE...` 解析并校验（键限定 6 键、值为非负整数，错即报可用键），写完 `reload_config` 立即生效并打印生效阈值；`dk config` 无参行为不变；③ `dk_check` 软门提示与 CLI 体检的 config 提示统一改口为 `dk config 键=值`，不再让人去改文件。新增单测 `set_limits_merges_and_refuses_bad_json`（单测 73→74）。 | 用户原话「封装了 dk config 就该用起来、能用封装的就用封装的，而不是直接让模型去改文件」：此前 dk config 只读，软门提示却只说「.dk/config.json 可调阈值」，等于把改文件推给模型手写 JSON——而 map.txt 头早写着「手改必致坏行」。能写就不必读后再手改：命令接管解析/校验/合并/写回，模型与人只用一个入口（一处事实一个家）；常驻面（GUIDANCE / 工具 schema）仍一个 config 字段都不加。 |
 | 2026-11-30 | **v0.3.13：DSH 插件页内嵌配置表单（补齐客户端半侧），并含此前未发版的 npm 一键安装与发版文档**——① 新增 `package/lib/client.js`：注册 `plugins.row.config`（键 `dsh-dk#<行id>`，使插件行一定出现「配置」按钮）与 `plugins.bundle.config`（`key=dsh-dk`，经 `configForms.whileServed` 门控），表单四字段 `binary`/`root`/`prompt`/`callTimeoutMs`；② `package/package.json` 增 `exports` 的 `./client` 与 `./locale/*.json` 条目、`files` 加 `lib`/`locale`、新增 `dsh.client`（platform=web + 三个 client inject），并新增 `package/locale/zh.json`、`package/locale/en.json` 文案；③ README 说明插件页内嵌表单与「改 `package/package.json` 需重启 Host 或关开该插件行才生效」；另含尚未发版的 `1d84cc5` npm 一键安装（postinstall 按平台下二进制）与 `53c11d0` 发版文档 | 根因：插件页是否显示「配置」由 `ledger.rows` 是否登记 `rowConfigKey(包名#行id)` 决定——服务端 Config 早已就绪，缺的只是客户端 occupancy 注册。npm 包版本与 GitHub Release 资产强绑定（postinstall 按 `package/package.json` 版本下载 `dk-v<版本>-<平台>.zip`），故插件侧改动也必须走一次补丁发版；Rust 二进制未变，重编产物与 0.3.12 一致。 |
+| 2026-11-30 | **v0.3.14：三层软提醒把「检索」与「改前」拆成两个时机，并把同形纪律钉进机检**——① L1 受管块、L2 的 `GUIDANCE`、L3 的 `SKILL.md`、MCP 的 `initialize.instructions` 四个载体统一写「找该读的文件：`dk_map` 按任务查、已知路径就 `dk_get`；改某个文件前先 `dk_get` 看 R 与新鲜度，卡 stale 先重读源码再改」；② 机检判六件事（版本同号 / 断言数 / 文档预算 / 引用可查 / 提示词同形 / 文档地图），`README.en.md` 纳入断言数与引用可查，MCP 判据改为定位 `instructions` 字段并按 JSON 字符串解析（原来扫全文、遇转义引号误报），SPEC §6.2 改为先切小节再找含 `dk:begin` 的代码块（原来抓错块假阳性），三处提示词判据都钉住 `dk_map`；③ 中英 README 工具表与自测注释、§6.2 表格、§9.1/§9.6 的机检描述、`MAINTAINING.md` 同步清单与原则一同步；④ 断言数仍 80——加强原有断言而不是新增 | 用户原话「检索仓库时先用 `dk_map`／`dk_get` 传具体路径，修改文件前用 `dk_get` 确认需要修改的范围」：原提示词只有一句「动手前」，把选文件与改之前混成一个时机；R 与新鲜度是 dk 相对裸搜文件的独有价值，不说就白有。两轮独立对抗复核证明只改文案不改判据等于没改——「79 assertions 的 fresh 卡」「注释塞关键词骗过 MCP 判据」「机检不认识 `dk_map` 被删」都是报绿说假话。取舍：L1 三处逐字同（写进用户仓库的治理契约），L2/L3/MCP 只钉关键词与两时机同形；MCP 是 L2 的第四个载体、不另算一层；本轮按用户要求发版，升 patch 到 v0.3.14 |

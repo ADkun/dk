@@ -12,8 +12,8 @@ last_reviewed: 2026-11-25
 
 ## 0. 三条原则
 
-1. **一处事实，一个家。** 协议只在 `SPEC.md`；提示词只在 `package/index.js` 的 `GUIDANCE`；卡片格式只在 `SPEC.md` 的格式一节。别的文档只准指路，不准抄。
-2. **能机检的别靠人记。** 版本同号、断言数量、文档预算、死链都进 CI（`scripts/version.mjs`、`scripts/check-maintain.mjs`）。红了就是真有事，不是形式主义。
+1. **一处事实，一个家。** 协议与卡片格式只在 `SPEC.md`；软提醒按层各有其家（L1 受管块 / L2 的 `GUIDANCE` 与 MCP 的 `initialize.instructions` / L3 的 `SKILL.md`），同一层的副本必须逐字同。别的文档只准指路，不准抄。
+2. **能机检的别靠人记。** 版本同号、断言数量、文档预算、死链、提示词同形、文档地图都进 CI（`scripts/version.mjs`、`scripts/check-maintain.mjs`）。红了就是真有事，不是形式主义。
 3. **文档跟代码同一个提交。** 分两次提交，中间那段时间索引与文档都在说假话。
 
 ## 1. 改动同步清单
@@ -25,10 +25,11 @@ last_reviewed: 2026-11-25
 | 卡片字段、门限、格式 | `SPEC.md` 的格式一节、`crates/dk-core/src/store.rs` 的常量、`package/test/e2e.mjs` 的写链路断言 | `cargo test` + e2e + `dk check` 过期 0 |
 | 工具名、参数、返回体 | **三处声明**：`crates/dk-core/src/serve.rs` 的 `handle`、`crates/dk-core/src/mcp.rs` 的 `tool_specs`、`package/index.js` 的 `SPECS`；外加 `SPEC.md` 的工具面一节与 `skills/dk/SKILL.md` 的用法 | e2e 的逐字一致与参数白名单断言 |
 | 报错文案、`hint`、`next` | `SPEC.md` 的工具面一节；`package/test/e2e.mjs` 里「成功地空着回去」的每种形态各一条 | e2e |
-| 系统提示词 `GUIDANCE` | `package/index.js`（含 `guidanceFor`）、技能副本（见 §3.4）、`package/test/prompt.test.mjs`、`SPEC.md` 的三层软提醒一节 | `node --test` + e2e 的提示词断言 |
+| AGENTS.md 受管块（L1） | `crates/dk-core/src/agents.rs` 的 `BLOCK`、`SPEC.md` 的三层软提醒一节 | `node scripts/check-maintain.mjs` 的 L1 三处逐字同 |
+| 系统提示词 `GUIDANCE` | `package/index.js`（含 `guidanceFor`）、MCP 的 `initialize.instructions`（`crates/dk-core/src/mcp.rs`）、技能副本（见 §3.4）、`package/test/prompt.test.mjs`、`SPEC.md` 的三层软提醒一节 | `node --test` + e2e 的提示词断言 + `check-maintain` 的提示词同形 |
 | 技能 `skills/dk/SKILL.md` | 复制到 DSH 技能目录（见 §3.4） | 重开对话后 `/dk` 能看到新句 |
 | 检索：分词、排序、兜底 | `SPEC.md` 的检索一节、`crates/dk-core/src/search.rs`、`crates/dk/examples/statbench.rs` | `cargo run --release --example statbench` 的召回数字不退化 |
-| 任何文档 | `SPEC.md` 验证计划里的断言总数、`README.md` 里同一个数字 | `node scripts/check-maintain.mjs` |
+| 任何文档 | `SPEC.md` 验证计划里的断言总数、`README.md` / `README.en.md` 里同一个数字 | `node scripts/check-maintain.mjs` |
 | 每次改完代码 | `dk_put` 写回改过的卡（F、R 必写） | `dk check` 覆盖率 100%、过期 0 |
 | 发版 | 三处版本同号 + `SPEC.md` 变更记录一行 + tag + npm 发布（§3.6） | `node scripts/version.mjs` + `release.yml` 的 verify |
 

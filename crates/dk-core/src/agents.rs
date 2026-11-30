@@ -21,9 +21,9 @@ pub const END: &str = "<!-- dk:end -->";
 /// 受管块正文（含标记）。**改它就等于改治理契约**：SPEC §6.2 是唯一权威。
 pub const BLOCK: &str = "<!-- dk:begin -->
 本仓库有索引 .dk/map.txt（一行一文件：职责 / 关系 / 契约 / 约束）。
-· 改代码前：先 dk_map {task} 或 dk_get {paths}，不要搜完就动手。
+· 找该读的文件：dk_map {task} 按任务查，已知路径就 dk_get {paths}；别搜完才动手。
+· 改某个文件前：先 dk_get 看 R（连带要看的文件）与新鲜度；卡 stale 就先重读源码再改。
 · 改完：dk_put 写回你改过的文件（F、R 必写；A、S 没有就省）。
-· 卡与源码对不上（stale）：先重读源码，再重写卡。
 <!-- dk:end -->";
 
 /// 块在磁盘上的现状。`check` 只报它，不改文件。

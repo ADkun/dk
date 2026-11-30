@@ -42,7 +42,7 @@ dk 不代替 agent 读源码，只回答一个问题：**该读哪些文件，�
 
 工作循环只有三步：
 
-1. **改代码前** —— `dk_map` 按任务查到该读的文件；已知路径就用 `dk_get` 取全卡。
+1. **找该读的文件** —— `dk_map` 按任务查到该读的文件；已知路径就用 `dk_get` 取全卡。改某个文件前，再用 `dk_get` 看 R（连带要看的文件）与新鲜度。
 2. **改完** —— `dk_put` 把动过的文件写回，源码指纹自动重算。
 3. **收工 / CI** —— `dk_check` 全量体检：覆盖、过期、失联、坏行一次看清。
 
@@ -192,8 +192,8 @@ dk check                                   # 全量体检；不干净时 exit 1�
 | --- | --- | --- |
 | `dk_init` | 建 `.dk/` 与 `.dkignore`，写 AGENTS.md 受管块 | 人触发一次，不写卡 |
 | `dk_sweep` | 列出还没建卡的文件（路径 + 机器特征，不带源码） | 建库时按批推进 |
-| `dk_map` | 按任务描述检索卡片；无参给目录树 | **改代码前第一步** |
-| `dk_get` | 按路径取全卡，附同目录兄弟与新鲜度 | 已知要改哪个文件 |
+| `dk_map` | 按任务描述检索卡片；无参给目录树 | 找该读的文件时（检索）；别搜完才动手 |
+| `dk_get` | 按路径取全卡，附同目录兄弟与新鲜度 | 已知路径就取；改某个文件前先看 R 与新鲜度 |
 | `dk_put` | 写卡：`{entries:[{path,F,R,A,S}]}`，哈希由工具现算；改名用 `from`、删卡用 `remove`/`skip`，批量前可 `dry_run` | 改完立刻写回 |
 | `dk_check` | 全量体检：覆盖率、过期、失联、坏行、坏 R；另报软门告警（建议、非阻断）与可修复坏行（`--fix` 就地重签） | 收工前 / CI 里 |
 
@@ -284,8 +284,8 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 node scripts/version.mjs                   # 版本号三处同号（CI 的第一道就是它）
 node --test package/test/prompt.test.mjs   # 插件壳单元测试（需先 cargo build）
-node package/test/e2e.mjs                  # 插件壳端到端：fake ctx 跑真链路，79 条断言
-node scripts/check-maintain.mjs            # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查
+node package/test/e2e.mjs                  # 插件壳端到端：fake ctx 跑真链路，80 条断言
+node scripts/check-maintain.mjs            # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查 / 提示词同形 / 文档地图
 dk check                                   # 本仓库索引是否一致（CI 最后一步就是它）
 ```
 

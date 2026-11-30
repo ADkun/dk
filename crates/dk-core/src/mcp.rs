@@ -59,7 +59,7 @@ fn answer(store: &Store, req: &Value) -> Option<Value> {
             "protocolVersion": negotiate(req),
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "dk", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "本仓库有一份索引。改代码前先 dk_map 或 dk_get 看卡片，改完用 dk_put 写回改过的文件。卡片是导航，源码仍是事实。",
+            "instructions": "本仓库有一份索引。找该读的文件用 dk_map 或 dk_get；改某个文件前先 dk_get 看 R 与新鲜度；改完用 dk_put 写回改过的文件。卡片是导航，源码仍是事实。",
         })),
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({"tools": tool_specs()})),
