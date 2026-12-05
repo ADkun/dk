@@ -198,7 +198,11 @@ export function hostMatchesNoProxy(host, override) {
     if (p === "*") return true;
     const slash = p.indexOf("/");
     if (slash >= 0) p = p.slice(0, slash);
-    // 方括号 IPv6（可带端口）先剥成裸地址；裸 IPv6 字面量含多个冒号，不能被当成「主机:端口」剥掉。
+    // IPv6 字面量：只支持【方括号】写法区分「主机」与「端口」——[::1] 或 [::1]:8080。
+    // 无方括号的「IPv6+端口」（如 ::1:8080）不按端口截断：它与 IPv6 地址本身无法无歧义区分
+    // （::1:8080 本身就是一个合法 IPv6 地址，末段 8080 既可能是端口也可能是末位 hextet）。
+    // 按 RFC 3986 的 IP-literal 规则，带端口的 IPv6 必须写成 [::1]:8080；因此这里只剥方括号，
+    // 裸 IPv6（含多冒号）整体当作地址字面量精确匹配，绝不按「主机:端口」截断，避免误伤合法地址。
     p = debr(p);
     if ((p.match(/:/g) || []).length === 1) {
       const colon = p.lastIndexOf(":");
@@ -613,13 +617,24 @@ function sha256Hex(buf) {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-function parseSums(text, zipName) {
-  for (const line of String(text).split("\n")) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length < 2) continue;
-    // sha256sum 格式 <hash>  <filename>：按空白切分后精确比对文件名（二进制模式可能带前导 *，部分工具带 ./ 前缀）。
-    const file = parts[parts.length - 1].replace(/^\*/, "").replace(/^\.\//, "");
-    if (file === zipName && parts[0]) return parts[0];
+/**
+ * 从 SHA256SUMS 文本里取出 zipName 的 sha256，取不到返回 null。
+ * 稳健匹配，兼容这几种上游写法：
+ *   1. GNU sha256sum 的「<hash>  <文件名>」（哈希与文件名之间两空格）；
+ *   2. 二进制模式的「<hash> *<文件名>」（文件名前带 * 标记）；
+ *   3. 文件名带路径前缀（如 dist/dk-v….zip）或含空格。
+ * 做法：每行取「哈希之后的整个剩余部分」为文件名，去掉可选前导 *，再取 basename（去路径前缀）
+ * 与目标文件名精确比对——因此 not-dk-….zip 这类更长诱饵名不会误命中，dist/dk-….zip 这类
+ * 带前缀的真名也不会漏命中。首个非空白字段即哈希（不额外校验其长度/字符，保留原实现的宽容度）。
+ */
+export function parseSums(text, zipName) {
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^(\S+)\s+\*?(.+)$/.exec(line);
+    if (!m) continue;
+    const base = m[2].replace(/^\*/, "").trim().split(/[\\/]/).pop();
+    if (base === zipName) return m[1].toLowerCase();
   }
   return null;
 }
@@ -754,9 +769,25 @@ async function doInstallBinary(options) {
   if (!got) {
     try { got = await fetchAsset(false); }
     catch (e2) {
-      if (isBinaryError(e2)) throw e2;
+      if (isBinaryError(e2)) throw e2; // 资产/服务端级错误与走不走代理无关，直接上抛
+      // 线路级错误聚合：能走到这里说明代理（若有）与直连都失败了。直连是最后兜底，它自身的失败
+      // 最能代表真实可达性，按下面的优先级挑主错误，避免最终错误偏离直连实际错误——
+      // ① 直连自己重定向成环：真实成环，直接报 REDIRECT_LOOP。
       if (e2 && e2.netKind === "redirect") throw redirectError(ctx, e2);
-      if (proxyFailure && proxyFailure.netKind === "redirect") throw redirectError(ctx, proxyFailure);
+      // ② 代理要认证（407）是最可修的原因，优先于其它线路错误（直连若也报 407 同样按认证处理）。
+      if (proxyFailure && proxyFailure.netKind === "proxy-auth") throw proxyFailureToError(proxyFailure, ctx);
+      if (e2 && e2.netKind === "proxy-auth") throw proxyFailureToError(e2, ctx);
+      // ③ 代理侧成环、直连另有明确失败：不让代理的重定向环盖过直连的真实错误——经代理看到的成环
+      //    很可能来自代理/网关篡改，直连失败才是用户要面对的原因。按直连错误定性（解析/超时/拒绝
+      //    都归「连不上 GitHub」），代理成环只写进 cause。
+      if (proxyFailure && proxyFailure.netKind === "redirect") {
+        const why = e2 && e2.netKind === "resolve" ? "无法解析 GitHub 域名（DNS 受限或被劫持）"
+          : e2 && e2.netKind === "timeout" ? "直连 GitHub 超时（网络受限或被防火墙拦截）"
+          : "直连 GitHub 被拒绝（网络受限或被防火墙/网关拦截）";
+        const cause = "直连：" + fmtErr(e2) + "；代理侧：" + fmtErr(proxyFailure) + "（重定向成环）";
+        throw binaryError("NETWORK_UNREACHABLE", "无法连接 GitHub：" + why, buildRemedies("NETWORK_UNREACHABLE", ctx), { cause: cause });
+      }
+      // ④ 其余按代理侧错误定性（超时→PROXY_TIMEOUT；认证之外的连接失败→PROXY_UNREACHABLE）。
       if (proxyFailure) throw proxyFailureToError(proxyFailure, ctx);
       if (socksDetected) throw binaryError("SOCKS_UNSUPPORTED", "检测到 SOCKS 代理 " + ctx.proxyRaw + "，本插件只支持 HTTP/HTTPS 代理", buildRemedies("SOCKS_UNSUPPORTED", ctx), { cause: fmtErr(e2) });
       if (proxyDetected && !proxyReachable && !noProxyBypassed) throw binaryError("PROXY_UNREACHABLE", "检测到系统代理 " + ctx.proxyRaw + " 但无法连接", buildRemedies("PROXY_UNREACHABLE", ctx), { cause: fmtErr(e2) });

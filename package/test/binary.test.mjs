@@ -15,6 +15,7 @@ import {
   installBinary,
   openProxyTunnel,
   parseProxyUrl,
+  parseSums,
   probeBinary,
   probeProxyPort,
   releasePageUrl,
@@ -687,6 +688,76 @@ test("W77-6：WRITE_FAILED 的复制命令按平台给出（非硬编码 PowerSh
     rmSync(blocker, { force: true });
   }
 });
+
+// --- W82 对抗审查收尾：双路径错误优先级 / parseSums 稳健匹配 / IPv6+端口 明确口径 -----
+
+test("W81-1：代理侧成环 + 直连 connect 失败 → 报直连真实错误 NETWORK_UNREACHABLE（不偏离成环）；两路都成环才报 REDIRECT_LOOP", async () => {
+  const redirectErr = () => Object.assign(new Error("重定向次数过多（疑似成环）"), { netKind: "redirect" });
+  const connectErr = () => Object.assign(new Error("connect ECONNREFUSED 140.82.112.3:443"), { netKind: "connect" });
+  const mkDeps = (getBuffer) => ({
+    detectProxySettings: () => ({ source: "registry", host: "127.0.0.1", port: 7890, raw: "127.0.0.1:7890", scheme: "http", override: "" }),
+    probeProxyPort: async () => true,
+    getBuffer,
+  });
+
+  // 主场景：代理路成环、直连 connect 失败 → 最终错误应反映直连的真实失败，而不是代理侧 REDIRECT_LOOP
+  await assert.rejects(
+    installBinary({ destDir: tmpDest("w81-priority"), version: VERSION, deps: mkDeps(async (url, opts) => { throw (opts && opts.proxy) ? redirectErr() : connectErr(); }) }),
+    (e) => {
+      assert.equal(e.code, "NETWORK_UNREACHABLE", "应反映直连的真实失败，而非代理侧 REDIRECT_LOOP");
+      assert.notEqual(e.code, "REDIRECT_LOOP");
+      assert.match(e.message, /GitHub/);
+      assert.match(String(e.cause || ""), /重定向成环/, "代理侧成环应保留在 cause 里");
+      return true;
+    },
+  );
+
+  // 边界：代理与直连都重定向成环 → 直连自己是真实成环，报 REDIRECT_LOOP
+  await assert.rejects(
+    installBinary({ destDir: tmpDest("w81-both-redirect"), version: VERSION, deps: mkDeps(async () => { throw redirectErr(); }) }),
+    (e) => {
+      assert.equal(e.code, "REDIRECT_LOOP");
+      return true;
+    },
+  );
+});
+
+test("W81-2：parseSums 稳健匹配——两空格/* 二进制标记/路径前缀/含空格，且不被更长诱饵名误命中", () => {
+  const h1 = "a".repeat(64), h2 = "b".repeat(64), h3 = "c".repeat(64);
+  const name = "dk-v0.3.15-x86_64-pc-windows-msvc.zip";
+  // 两空格标准写法
+  assert.equal(parseSums(h1 + "  " + name + "\n", name), h1);
+  // 路径前缀（dist/）不得漏匹配
+  assert.equal(parseSums(h2 + "  dist/" + name + "\n", name), h2);
+  // * 二进制标记（可带路径前缀）
+  assert.equal(parseSums(h3 + " *" + name + "\n", name), h3);
+  assert.equal(parseSums(h1 + "  *mirror/" + name + "\n", name), h1);
+  // 混入更长诱饵名、含空格文件名，只命中精确 basename 的真行
+  const mixed = h1 + "  not-" + name + "\n"
+    + h1 + "  some file with spaces.zip\n"
+    + h2 + "  " + name + "\n";
+  assert.equal(parseSums(mixed, name), h2);
+  // 无匹配 → null
+  assert.equal(parseSums(h1 + "  not-" + name + "\n", name), null);
+  // CRLF 行尾也能解析
+  assert.equal(parseSums(h3 + "  " + name + "\r\n", name), h3);
+});
+
+test("W81-3：hostMatchesNoProxy 对 IPv6+端口只认方括号写法（[::1]:8080 命中；裸 ::1:8080 不拆端口）", () => {
+  // 方括号写法（RFC 3986 IP-literal）：IPv6 与端口可区分
+  assert.equal(hostMatchesNoProxy("::1", "[::1]:8080"), true);
+  assert.equal(hostMatchesNoProxy("[::1]", "[::1]:8080"), true);
+  // 裸 IPv6 无端口仍按地址字面量命中
+  assert.equal(hostMatchesNoProxy("::1", "::1"), true);
+  assert.equal(hostMatchesNoProxy("fe80::1", "fe80::1"), true);
+  // 无方括号的「IPv6+端口」不拆端口（文档明确的限制）：::1:8080 整体是地址，与 ::1 不相等
+  assert.equal(hostMatchesNoProxy("::1", "::1:8080"), false);
+  // 该字面量整体匹配自身，证明被当作地址而非「主机:端口」
+  assert.equal(hostMatchesNoProxy("::1:8080", "::1:8080"), true);
+  // 普通「主机:端口」仍正常剥端口
+  assert.equal(hostMatchesNoProxy("example.com", "example.com:443"), true);
+});
+
 
 
 
