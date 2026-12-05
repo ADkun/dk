@@ -13,6 +13,9 @@ function harness({ prompt = true, ready = 'now' } = {}) {
     get() { return ready === 'now' ? childCtx.systemPrompt : undefined },
     effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return () => {} },
     inject(deps, cb) {
+      // 插件 apply 除了等 systemPrompt，还会 ctx.inject(['webServer'], …) 注册设置页路由；
+      // 本用例只测提示词，不测 HTTP：给一个空壳，不参与断言。
+      if (deps.includes('webServer')) { cb({ webServer: undefined }); return { dispose() {} } }
       assert.deepEqual(deps, ['systemPrompt'], '只等 systemPrompt 这一个服务')
       if (ready === 'now') cb(childCtx)
       else late = () => cb(childCtx)

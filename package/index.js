@@ -8,16 +8,91 @@
  * 没有设置页表单，绝不拖垮插件本身（与 dsh-git-bash 同一套写法）。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { binaryName, installBinary, probeBinary, releasePageUrl, targetTriple } from './lib/binary.mjs'
+
 export const name = 'dsh-dk'
 export const inject = ['tools']
 
 const DEFAULTS = { root: '', binary: 'dk', prompt: true, callTimeoutMs: 120000 }
+
+/** 插件包目录（含 index.js）与包版本：设置页路由的下载目标与版本都从这里取。 */
+const PKG_DIR = (() => { try { return fileURLToPath(new URL('.', import.meta.url)) } catch { return '' } })()
+let PKG_VERSION = ''
+try { PKG_VERSION = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')).version || '' } catch { /* 打不进包时留空 */ }
+
+/** 设置页展示用的下载信息：官方 Release 页面、资产名、手动放置路径（经 /binary 与 /binary/install 一并下发）。 */
+function downloadInfo() {
+  const triple = targetTriple()
+  return {
+    release: {
+      version: PKG_VERSION,
+      pageUrl: releasePageUrl(PKG_VERSION),
+      assetName: triple ? 'dk-v' + PKG_VERSION + '-' + triple + '.zip' : null,
+    },
+    manual: {
+      vendorDir: join(PKG_DIR, 'vendor'),
+      binaryPath: join(PKG_DIR, 'vendor', binaryName()),
+    },
+  }
+}
+
+/** 运行时设置页的同源路由前缀（与 lib/client.js 的 BINARY_ROUTE 对齐）。 */
+const ROUTE_PATH = '/api/dsh-dk'
+
+const LOOPBACK_NAMES = new Set(['127.0.0.1', '[::1]', '::1', 'localhost'])
+
+/** 把一个 Host/Origin/Referer 值拆成 {scheme,hostname,port}；缺端口按协议补。 */
+function authorityOf(value, defaultScheme = 'http') {
+  if (typeof value !== 'string' || value.trim() === '') return null
+  let url
+  try { url = new URL(value.includes('://') ? value.trim() : defaultScheme + '://' + value.trim()) } catch { return null }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const port = url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port
+  return { scheme: url.protocol.replace(':', ''), hostname: url.hostname.toLowerCase(), port }
+}
+
+/**
+ * 这条路由的 prefix 比内核 /api 长，webServer 最长前缀优先 ⇒ 先于 connection 服务准入跑，
+ * 所以要自己复刻同源栅栏：Host 必须回环、不许 cross-site fetch、Origin/Referer 的
+ * authority 必须与 Host 一致。composition 挂了 connection 服务就以它的判定为准。
+ */
+function rejectionFor(req, connection) {
+  if (connection && typeof connection.admit === 'function') {
+    try {
+      const admission = connection.admit(req)
+      if (admission && typeof admission === 'object' && 'rejection' in admission) return admission.rejection
+      return undefined
+    } catch { /* 退回结构复刻 */ }
+  }
+  const host = authorityOf(req.headers.host)
+  if (host === null || !LOOPBACK_NAMES.has(host.hostname)) return 403
+  if (String(req.headers['sec-fetch-site'] ?? '').toLowerCase() === 'cross-site') return 403
+  for (const header of ['origin', 'referer']) {
+    const raw = req.headers[header]
+    if (typeof raw !== 'string' || raw.trim() === '') continue
+    const authority = authorityOf(raw.trim())
+    if (authority === null) return 403
+    if (authority.scheme !== host.scheme || authority.hostname !== host.hostname || authority.port !== host.port) return 403
+  }
+  return undefined
+}
+
+/** 一行 JSON 响应。 */
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  })
+  res.end(body)
+}
 
 /** 唯一常驻的自动提醒。只描述动作，不出现任何 harness 工具名（SPEC 公理 A5）。 */
 const GUIDANCE =
@@ -439,6 +514,80 @@ export function apply(ctx, config) {
       return () => { try { dispose() } catch { /* 已卸载 */ } }
     }, 'dsh-dk: register ' + spec.name)
   }
+
+  // 设置页的数据源：探测二进制 + 一键下载（经系统代理）。webServer 是问来的不是 inject 的——
+  // 没有 HTTP 载体的 composition 只少一页设置，插件本身照常。路由前缀比 /api 长，故自带同源栅栏。
+  // 服务端防并发：同一个下载任务在 module 级共享，多标签/连点只下一次，不并发写 vendor/。
+  // installBinary 自己也有同样的 in-flight 共享；这里再包一层，是为了让 /binary/progress 能读到进度、
+  // 并保证热换 server.binary 只发生一次。
+  let installJob = null
+  const runInstall = () => {
+    if (installJob) return installJob
+    const state = { running: true, stage: 'connecting', via: null, downloaded: 0, total: 0 }
+    const promise = (async () => {
+      const installed = await installBinary({
+        destDir: join(PKG_DIR, 'vendor'),
+        version: PKG_VERSION,
+        onRoute: (via) => { state.via = via; state.stage = 'downloading' },
+        onProgress: (downloaded, total) => { state.downloaded = downloaded; state.total = total; state.stage = 'downloading' },
+      })
+      // 让运行中的 dk serve 立刻改用新二进制：换 binary 并停掉旧进程，下次调用重起。
+      try { server.binary = installed.path; server.stop() } catch { /* 已停 */ }
+      const status = await probeBinary(installed.path, { pkgRoot: PKG_DIR })
+      return { installed, status }
+    })()
+    const job = { state, promise }
+    installJob = job
+    promise.then(
+      () => { state.running = false; state.stage = 'done' },
+      (error) => { state.running = false; state.stage = 'error'; state.code = (error && error.code) || 'UNKNOWN'; state.message = (error && error.message) || String(error) },
+    ).finally(() => { if (installJob === job) installJob = null })
+    return job
+  }
+  const binaryHandler = async (req, res) => {
+    const rejection = rejectionFor(req, ctx.get('connection'))
+    if (rejection !== undefined) return sendJson(res, rejection === 401 ? 401 : 403, { error: rejection === 401 ? 'unauthorized' : 'forbidden' })
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const route = url.pathname.slice(ROUTE_PATH.length).replace(/\/+$/, '') || '/'
+    const method = String(req.method ?? 'GET').toUpperCase()
+    try {
+      if (route === '/binary' && method === 'GET') {
+        return sendJson(res, 200, Object.assign({ ok: true, status: await probeBinary(cfg.binary, { pkgRoot: PKG_DIR }) }, downloadInfo()))
+      }
+      if (route === '/binary/progress' && method === 'GET') {
+        return sendJson(res, 200, { ok: true, progress: installJob ? installJob.state : { running: false } })
+      }
+      if (route === '/binary/install' && method === 'POST') {
+        const job = runInstall()
+        try {
+          const out = await job.promise
+          const installed = out.installed
+          return sendJson(res, 200, Object.assign({
+            ok: true,
+            installed: { path: installed.path, version: installed.version, bytes: installed.bytes, verified: installed.verified, via: installed.via },
+            status: out.status,
+          }, downloadInfo()))
+        } catch (error) {
+          const code = (error && error.code) || 'UNKNOWN'
+          return sendJson(res, code === 'ASSET_NOT_FOUND' ? 404 : 500, {
+            ok: false,
+            error: { code: code, message: (error && error.message) || String(error), remedies: (error && error.remedies) || [] },
+          })
+        }
+      }
+      return sendJson(res, 404, { error: 'not found' })
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: { code: 'UNKNOWN', message: (error && error.message) || String(error), remedies: [] } })
+    }
+  }
+  ctx.inject(['webServer'], (scoped) => {
+    const web = scoped && scoped.webServer
+    if (!web || typeof web.register !== 'function') return
+    scoped.effect(() => {
+      const dispose = web.register({ kind: 'prefix', path: ROUTE_PATH, handler: binaryHandler })
+      return () => { try { dispose && dispose() } catch { /* 已拆 */ } }
+    }, 'dsh-dk: binary settings api')
+  })
 
   // 那一句常驻提醒必须等 systemPrompt 就绪再注册。早先是 `ctx.get('systemPrompt')` 探一次：
   // apply 若跑在 dsh-system-prompt 之前，那一刻是 undefined，于是静默跳过、此后永不重试 ——
