@@ -297,9 +297,13 @@ class Server {
       return (utf8.includes('\uFFFD') ? buf.toString('latin1') : utf8).trim().slice(-2000)
     }
     child.on('error', error => {
-      this.fail(child, mine, '无法启动 ' + this.binary + '：'
-        + (error && error.message ? error.message : String(error))
-        + '（把 binary 配成 dk 可执行文件的绝对路径，或先 cargo build --release）')
+      // 缺二进制时，npm 安装的用户需要的是「怎么把它补回来」，不是一句底层 ENOENT。
+      // postinstall 被安全策略拦住时脚本根本没运行，所以提示只能在真正要 spawn 的这一刻给。
+      const code = error && error.code
+      const msg = code === 'ENOENT' && this.binary === DEFAULTS.binary
+        ? '找不到 dk 可执行文件。若是 npm 安装的 dsh-dk：npm 的安全策略可能拦了 postinstall（安装时会显示 install-scripts blocked），此时包内 vendor/ 没有二进制。任选其一修复：① 在插件目录运行 npm rebuild dsh-dk（新 npm 先 npm install-scripts approve dsh-dk）；② 把插件设置里的 binary 配成 dk 可执行文件的绝对路径；③ 把 dk 放进 PATH。'
+        : '无法启动 ' + this.binary + '：' + (error && error.message ? error.message : String(error)) + '（把 binary 配成 dk 可执行文件的绝对路径，或先 cargo build --release）'
+      this.fail(child, mine, msg)
     })
     child.on('exit', code => {
       const detail = tail()
@@ -385,7 +389,7 @@ class Server {
 // --- 工具声明 ---------------------------------------------------------------
 
 // 参数名与 crates/dk-core/src/serve.rs 的 handle 逐一对齐；对外的 MCP 版在
-// crates/dk-core/src/mcp.rs。改一处就要改另两处；六工具名的比对在
+// crates/dk-core/src/mcp.rs。改一处就要改另两处；七工具名的比对在
 // package/test/e2e.mjs（脚本，不是 cargo test 覆盖的部分）与 package/test/prompt.test.mjs。
 const SPECS = [
   {

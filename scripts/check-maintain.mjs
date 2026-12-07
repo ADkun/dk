@@ -3,7 +3,7 @@
 //
 // 用法：node scripts/check-maintain.mjs        # 全部通过退出 0，有违例退出 1，脚本自身读不到东西退出 2
 //
-// 判六件事：
+// 判七件事：
 // 1. 版本三处同号（直接复用 scripts/version.mjs，别在这里再写一遍解析）
 // 2. 断言总数：SPEC.md / README.md / README.en.md 里写的数字 == package/test/e2e.mjs 里真正调用的 ok() 条数
 //    （数字漂过一次：SPEC 已写 v0.3.3，包还是 0.3.2，断言数 70/73 也对不上）
@@ -12,6 +12,7 @@
 //    三处工具声明是否逐字一致不在这里判：e2e 真起 `dk mcp` 对拍过（比读源码正则可靠）
 // 5. 提示词同形：L1 受管块三处逐字同；MCP 的 initialize.instructions 也要写两个时机
 // 6. 文档地图：每个 .md 都要在 MAINTAINING.md 里有一席之地
+// 7. 工具清单：SPEC §3 与中英 README 的工具数与名字必须等于实际 MCP tools/list（以 mcp.rs 的 tool_specs 为准；「六个工具」曾活了一整版）
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -97,9 +98,28 @@ for (const file of ['AGENTS.md', 'MAINTAINING.md', 'README.md', 'README.en.md', 
   if (!map.includes('`' + file + '`')) bad.push('MAINTAINING.md 的文档地图里没有 ' + file);
 }
 
+// 7. 工具清单：文档声明的工具数与名字必须等于实际 MCP tools/list（mcp.rs 的 tool_specs 就是 tools/list 的定义处）
+//    「六个工具」曾活了一整版：SPEC §3 与中英 README 都写六个，实现与 e2e 已是七个（v0.4.0 加了 dk_store）。
+const toolSet = (re, text) => new Set([...text.matchAll(re)].map((m) => m[1]));
+const actualTools = toolSet(/"name":\s*"(dk_[a-z_]+)"/g, mcpSrc);
+const pluginTools = toolSet(/name:\s*'(dk_[a-z_]+)'/g, read('package/index.js'));
+const spec3 = norm(read('SPEC.md')).split('## 3. 工具面')[1]?.split(/\n## /)[0] || '';
+const specTools = toolSet(/^### (dk_[a-z_]+)\s*$/gm, spec3);
+const readmeTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.md'));
+const readmeEnTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.en.md'));
+const toolNames = (s) => [...s].sort().join(', ');
+const sameToolSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specTools], ['README.md 工具表', readmeTools], ['README.en.md 工具表', readmeEnTools]]) {
+  if (sameToolSet(actualTools, set)) continue;
+  const miss = [...actualTools].filter((x) => !set.has(x));
+  const extra = [...set].filter((x) => !actualTools.has(x));
+  const delta = [miss.length ? '缺 ' + miss.join(',') : '', extra.length ? '多 ' + extra.join(',') : ''].filter(Boolean).join('；') || '数量/集合不符';
+  bad.push('工具清单不一致：实际 mcp.rs tool_specs 有 ' + actualTools.size + ' 个（' + toolNames(actualTools) + '）；' + label + ' 写了 ' + set.size + ' 个（' + toolNames(set) + '）；差异：' + delta);
+}
+
 if (bad.length) {
   for (const line of bad) console.error('✗ ' + line);
   console.error('\n维护一致性检查未通过：' + bad.length + ' 条');
   process.exit(1);
 }
-console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、文档预算、引用可查、提示词同形、文档地图');
+console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、工具 ' + actualTools.size + ' 个三处一致、文档预算、引用可查、提示词同形、文档地图');
