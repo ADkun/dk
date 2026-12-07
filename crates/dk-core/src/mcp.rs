@@ -152,7 +152,7 @@ fn call(store: &Store, params: Value) -> Value {
     }
 }
 
-/// 六工具对外的 schema。参数名与 \`serve::handle\` 读的键一一对应。
+/// 七工具对外的 schema。参数名与 \`serve::handle\` 读的键一一对应。
 /// hints 只声明数组：与 DSH 插件壳、与 serve 的严格解析保持一致（一个参数一种形态，
 /// 模型才不会猜；serve 侧仍宽容接受单个字符串）。
 fn tool_specs() -> Value {

@@ -146,7 +146,7 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 
 ## 3. 工具面
 
-六个，名字固定、描述刻意极短（流程由 AGENTS.md 与 SKILL 下发，不靠工具描述灌输）。
+七个，名字固定、描述刻意极短（流程由 AGENTS.md 与 SKILL 下发，不靠工具描述灌输）。
 
 ### dk_init
 **人触发一次，且幂等。** 建 `.dk/`、写 `.dkignore`、写 §6.2 的 `AGENTS.md` 受管块、扫目录树统计待建文件数。**不写卡。** 返回 `{status, root, index, ignore, agents:{file,status}, next}`，其中 `agents.status` 是 `created`/`appended`/`updated`/`unchanged`/`skipped`；`next` 指路 `dk_sweep`。入参 `{ agents?: boolean }`（默认 `true`，传 `false` 或 CLI 的 `--no-agents` 才跳过块，留给在 AGENTS.md 里另有排版安排的仓库）。
@@ -265,6 +265,15 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 各工具之一（CLI / `dk serve` / `dk mcp` / 插件壳都注册它，壳里没有第二份判断）。全量并行体检，输出六类问题：坏行 / 过期 / 未建卡 / 失联（有卡但文件不在受管范围）/ 坏 R / 重复；另加两类附加信息：`.dkignore` 坏模式告警，与软门告警（§8，卡已写进去，只是超建议长度、不阻断）。摘要分两段——阻断项（过期 / 失联 / 未建卡 / 坏 R / 坏行 / 可修复 / 重复 / `.dkignore` 坏模式）决定「一致」与否；软门与 AGENTS.md 受管块现状单列在「建议（不阻断）」段，不与硬错并列（否则会读出「软门 7 ｜ 一致」这种自相矛盾）。软门阈值可由 `.dk/config.json` 覆盖（§8）。
 坏行里「正文合法、且 `@<h8>` 仍等于当前源码哈希」的另列为 `repairable`——这类只是 `#hash` 被手改而失配，`dk check --fix` 就地重签即可，不必重读重写；`@<h8>` 对不上的属 stale，只能重读重写。
 **未建完时非零退出**（漏建必须可见）。
+
+### dk_store
+零足迹存储目录的映射管理（与 CLI `dk store add|list|rm` **同一 core**，DSH 内无需 shell）。入参 `{ op: "add"|"list"|"rm", dir?: string }`。
+
+- `op:"add"`：给仓库内相对『父目录』（你管辖的模块目录），工具自动追加 `/.dk-idx` 作为映射值（已含 `.dk-idx` 则不重复追加）；拒绝绝对路径、`..` 与盘符前缀。
+- `op:"list"`：列出本仓已登记的映射（子目录 + 最终 store 路径 + 来源/绑定时间）。
+- `op:"rm"`：删除本仓映射（只删映射，不删目录）。
+- 返回体 `{ op, ok, message }`（`list` 另带映射清单）。
+- 只有 `add`/`rm` 改全局映射 `~/.dk/config.json`（§2.2.1），**不建目录、不写卡**；无效 `op` 或越界 `dir` 直接报错，不静默。
 
 ### 工作目录与仓库根
 
@@ -464,7 +473,7 @@ dk/
       src/search.rs          # BM25 + R 扩散 + 字面兜底
       src/sweep.rs           # 待建清单、机器特征
       src/check.rs           # 体检报告
-      src/serve.rs           # 六工具的唯一行为定义处（handle）
+      src/serve.rs           # 七工具的唯一行为定义处（handle）
       src/mcp.rs             # MCP 壳：JSON-RPC 帧 ↔ handle（供非 DSH harness，§9.4）
     dk/                      # 单一二进制
       src/main.rs            # init | sweep | check | get | put | map | serve | mcp | tokens | config
@@ -670,7 +679,7 @@ DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH�
 | 元信息 | `name=dsh-dk`；`inject` 只要 `['tools']`；无 schemastery 时不抛错 |
 | 工具注册 | 各工具按原生名注册；都有 `parameters` 与 `output.render`；写工具 `isConcurrencySafe` 为假、读工具为真 |
 | 提示词 | 只加一段、`order=11500`、文案里点名 `dk_map`/`dk_put`、把「找该读的文件」与「改某个文件前先 dk_get 看 R 与新鲜度」拆成两个时机、末尾带跨库读法（`dk -C <目录> map <任务描述>` 只读、不切过去写卡；不带任务描述只回目录树，故命令必须带）、**不含任何 harness 工具名**（正则扣掉 `dk_*` 后无 read/write/edit/ask_user）；点名**实跑的那个二进制**（PATH 上的 `dk` 可能是旧版本，照抄会拿到旧语义） |
-| 三处声明不许漂 | 各工具的描述在插件（`SPECS`）与 `dk mcp`（`tool_specs`）两侧**逐字相同**（起一个真 `dk mcp` 收 `tools/list` 对拍；v0.3.3 实测曾差 38 字）；`dk_map` 描述与提示词里的跨库命令都带 `<任务描述>`；A5 覆盖**六条工具描述与 SKILL**，不只提示词 |
+| 三处声明不许漂 | 各工具的描述在插件（`SPECS`）与 `dk mcp`（`tool_specs`）两侧**逐字相同**（起一个真 `dk mcp` 收 `tools/list` 对拍；v0.3.3 实测曾差 38 字）；`dk_map` 描述与提示词里的跨库命令都带 `<任务描述>`；A5 覆盖**七条工具描述与 SKILL**，不只提示词 |
 | 第三层 SKILL | `skills/dk/SKILL.md` 的跨库命令与提示词同形（含 `<任务描述>`）、建库前先问人（不在别人的仓库里 `dk_init`） |
 | 库外路径 | `dir`/`paths` 的 `..` 与绝对路径**报错**（原来 `dir` 回 `count:0`、`paths` 回 `uncarded`，都是假话）；`dir:"."` 给整个仓库；`dk_get` 同样拒；`paths:"."` 与带行号（`SPEC.md:12`）也报错并各自指路（整库用 `dir`、行号留到读源码时）；未知参数 `root` 的报错给出路；没索引的目录回 `dk.no_index` 事件（`next.command`/`next.ask_user`/`next.note` 齐全，含「先问用户」而非直接 `dk init`）；**目录、拼错的文件名、不存在的 `dir` 同样是假话**——`get crates` 报「这是目录」、`get src/alhpa.rs` 报「磁盘上没有它」、`dir:"nope"` 报「只认库内已存在的目录」，都不再回 `uncarded` / `count:0` |
 | 只读链路 | `dk_check` 返回对象；`dk_map` **真出卡片**（`cards.length > 0`，原断言 `|| map.status` 恒真，连无卡状态都算通过）；`output.render` 的卡片行带指纹与 `F:`；`dk_get` 给出 `fresh` |
@@ -808,7 +817,7 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 - **M0** workspace 骨架 + `card.rs` + `store.rs`，能读写自洽的 `.dk/map.txt` ✔
 - **M1** `init / sweep / put / get / check` 跑通，可对一个真实仓库从零建到 100% ✔（当时自举 18/18，现 29/29）
 - **M2** `tokenize.rs + search.rs`，`dk map` 召回达到基准水平 ✔（cov@5 75.0%）
-- **M2.5** `dk serve`（NDJSON 六工具）+ `AGENTS.md` 块 + `/dk` SKILL ✔（CLI 十子命令齐备：多 `tokens` 与 `config`）
+- **M2.5** `dk serve`（NDJSON 七工具）+ `AGENTS.md` 块 + `/dk` SKILL ✔（CLI 十子命令齐备：多 `tokens` 与 `config`）
 - **M3** MCP 壳（供非 DSH harness）+ DSH 插件三职责（系统提示词 / 内置拉起 / 原生工具名）✔（fake-ctx 27 断言 + 审查回归 10 断言）
 - **M4** 分片 + 大仓库压测（万级文件）；分层创作（`dk_sweep` 三段式的规模化）
 
@@ -852,5 +861,5 @@ v0.3.1 交出去后再做一轮独立复核（子代理拿已装的二进制实�
 | 2026-11-30 | **v0.3.14：三层软提醒把「检索」与「改前」拆成两个时机，并把同形纪律钉进机检**——① L1 受管块、L2 的 `GUIDANCE`、L3 的 `SKILL.md`、MCP 的 `initialize.instructions` 四个载体统一写「找该读的文件：`dk_map` 按任务查、已知路径就 `dk_get`；改某个文件前先 `dk_get` 看 R 与新鲜度，卡 stale 先重读源码再改」；② 机检判六件事（版本同号 / 断言数 / 文档预算 / 引用可查 / 提示词同形 / 文档地图），`README.en.md` 纳入断言数与引用可查，MCP 判据改为定位 `instructions` 字段并按 JSON 字符串解析（原来扫全文、遇转义引号误报），SPEC §6.2 改为先切小节再找含 `dk:begin` 的代码块（原来抓错块假阳性），三处提示词判据都钉住 `dk_map`；③ 中英 README 工具表与自测注释、§6.2 表格、§9.1/§9.6 的机检描述、`MAINTAINING.md` 同步清单与原则一同步；④ 断言数仍 80——加强原有断言而不是新增 | 用户原话「检索仓库时先用 `dk_map`／`dk_get` 传具体路径，修改文件前用 `dk_get` 确认需要修改的范围」：原提示词只有一句「动手前」，把选文件与改之前混成一个时机；R 与新鲜度是 dk 相对裸搜文件的独有价值，不说就白有。两轮独立对抗复核证明只改文案不改判据等于没改——「79 assertions 的 fresh 卡」「注释塞关键词骗过 MCP 判据」「机检不认识 `dk_map` 被删」都是报绿说假话。取舍：L1 三处逐字同（写进用户仓库的治理契约），L2/L3/MCP 只钉关键词与两时机同形；MCP 是 L2 的第四个载体、不另算一层；本轮按用户要求发版，升 patch 到 v0.3.14 |
 | 2026-11-30 | **v0.3.15：配置注释标准化：顶层 `_note` 是 .dk/config.json 唯一被接受的说明字段**——字符串、只写原因、不参与阈值；`limits` 仍只有 6 键，`limit_keys()` 不变；`_note` 非字符串、顶层其它未知键与 `limits` 未知键继续告警；`dk config 键=值` 保留 `_note`；`dk config` 输出、SPEC §8、中英 README 与 SKILL 同步这条写法 | 用户仓库把阈值理由写在 `_note`，dk_check 每轮都报「未知顶层键」；泛化所有下划线前缀会把 `_limits` / `_a` / 拼错键也放过，等于把真配置错误藏起来。精确白名单加提示词把「说明写哪里」变成一条可遵守的纪律；L1 受管块不因这条反馈放宽（stale 是准确语义，目标仓按 L1 自行修） |
 | 2026-12-06 | **v0.3.16：设置页「下载 dk 二进制」一键下载（经系统代理或直连、SHA256 先校验后解压、七类错误码与可操作补救）+ 对抗审查收尾修复（代理侧成环与直连错误优先级、parseSums 稳健匹配、IPv6+端口口径）** | 用户装上插件还要手放二进制或改 PATH；一键下载把它变成一次点击并自动选路（代理优先、探测不到即直连），错误按类别给出官方链接与手动放置路径，避免「下载失败」无从下手。审查修复针对错误分流与哈希解析的边界，防止把特定失败误报成错误类别。 |
-| 2026-12-07 | **v0.4.0：零足迹重定位存储（`.dk-idx`）+ 全局映射与 `dk store`/`dk_store`；`package/vendor/` 忽略**——① 存储目录可重定位到仓库内子目录的 `.dk-idx`（内置 `STORE_DIR_NAME`，默认仓库仍 `root/.dk`、行为不变），解析优先级 `--store-dir`/`$DK_STORE_DIR` > 全局映射 > 默认；② 新增 `~/.dk/config.json` 全局映射（`$DK_CONFIG_DIR` 可改目录）：`version/strict/auto_bind/mappings`，跨进程锁 + 原子 tmp+rename + RFC3339，`norm_key` 归一，坏 JSON 硬错误不回落、坏值告警忽略该条，`strict` 未映射拒绝回落；③ 新增 CLI `dk store add <root> <子目录>|list|rm` 与 MCP 工具 `dk_store`（`op=add|list|rm`、`dir`），`add` 只给父目录、工具自追加 `/.dk-idx`，二者共用同一 core；④ 无索引时发现/自愈：git 快路径 + 确定性向下扫描找 `.dk-idx`，按 `.dk-idx/root.ref` 判归属，0/1/多/漂移分流，恰一可信且无活旧映射则自动 upsert 映射 + 重试一次（只写映射、不建目录），其余结构化上报；`serve`/`mcp` 每请求 `reroute` 重解 dir（改映射无需重启）；⑤ `sweep`/`check`/`managed` 按 dir 相对排除 `.dk-idx`，`.dkignore` 随存储目录定位但匹配基准恒为仓库根；⑥ `package/vendor/`（运行时二进制）加入 `.gitignore`；⑦ 无索引目录（0 候选）对外仍回 `status:"uninitialized"` + `NO_INDEX_HINT`（默认仓库行为不变，`dk.no_index` 仅发现层事件）；DSH 插件根解析改为「`~/.dk` 全局映射最长前缀 → 上溯 `.git` → 会话目录」，不把 `.dk-idx` 当根 | 用户希望在单用户、显式 setup 的仓库里让索引随分支走、可提交进 git，同时仓库根零 dk 产物——把存储目录重定位到子目录的 `.dk-idx`，映射集中到 `~/.dk`，发现/自愈让换机器后自动找回；默认未映射仓库行为与旧版完全一致（向后兼容）。`package/vendor/` 是 postinstall 下载的运行时二进制，不该进 git。取舍：自动绑定只写映射、绝不建目录，多候选/漂移一律上报交人，避免在错误位置静默长出索引；0 候选仍回未初始化提示，保持既有对外契约。 |
+| 2026-12-07 | **v0.4.0：零足迹重定位存储（`.dk-idx`）+ 全局映射与 `dk store`/`dk_store`；`package/vendor/` 忽略**——① 存储目录可重定位到仓库内子目录的 `.dk-idx`（内置 `STORE_DIR_NAME`，默认仓库仍 `root/.dk`、行为不变），解析优先级 `--store-dir`/`$DK_STORE_DIR` > 全局映射 > 默认；② 新增 `~/.dk/config.json` 全局映射（`$DK_CONFIG_DIR` 可改目录）：`version/strict/auto_bind/mappings`，跨进程锁 + 原子 tmp+rename + RFC3339，`norm_key` 归一，坏 JSON 硬错误不回落、坏值告警忽略该条，`strict` 未映射拒绝回落；③ 新增 CLI `dk store add <root> <子目录>|list|rm` 与 MCP 工具 `dk_store`（`op=add|list|rm`、`dir`），`add` 只给父目录、工具自追加 `/.dk-idx`，二者共用同一 core；④ 无索引时发现/自愈：git 快路径 + 确定性向下扫描找 `.dk-idx`，按 `.dk-idx/root.ref` 判归属，0/1/多/漂移分流，恰一可信且无活旧映射则自动 upsert 映射 + 重试一次（只写映射、不建目录），其余结构化上报；`serve`/`mcp` 每请求 `reroute` 重解 dir（改映射无需重启）；⑤ `sweep`/`check`/`managed` 按 dir 相对排除 `.dk-idx`，`.dkignore` 随存储目录定位但匹配基准恒为仓库根；⑥ `package/vendor/`（运行时二进制）加入 `.gitignore`；⑦ 无索引目录（0 候选）对外仍回 `status:"uninitialized"` + `NO_INDEX_HINT`（默认仓库行为不变，`dk.no_index` 仅发现层事件）；DSH 插件根解析改为「`~/.dk` 全局映射最长前缀 → 上溯 `.git` → 会话目录」，不把 `.dk-idx` 当根 | 用户希望在单用户、显式 setup 的仓库里让索引随分支走、可提交进 git，同时仓库根零 dk 产物——把存储目录重定位到子目录的 `.dk-idx`，映射集中到 `~/.dk`，发现/自愈让换机器后自动找回；默认未映射仓库行为与旧版完全一致（向后兼容）。`package/vendor/` 是 postinstall 下载的运行时二进制，不该进 git。取舍：自动绑定只写映射、绝不建目录，多候选/漂移一律上报交人，避免在错误位置静默长出索引；0 候选仍回未初始化提示，保持既有对外契约。补记：该版无索引时 check/sweep 为 exit 1，且含 validate_rel 跨平台 bug——见 v0.4.1 行。 |
 | 2026-12-07 | **v0.4.1：把 0.4.0 该有的行为补上，并修一个跨平台校验 bug（不是新增功能）**——① 0.4.0 实际发出的二进制是旧行为：无索引目录回 **stderr 文本 hint**、`dk check`/`dk sweep` 在该情形 **exit 1**（打包时对 `serve::ensure_ready` 的临时改动 + SPEC 未跟上实现）。0.4.1 恢复设计行为：无索引（0 候选）回 **stdout 的 `dk.no_index` JSON 事件**，`map/get/sweep/check` 四工具同答、`check`/`sweep` **exit 0**；② **对外变化（给写脚本的人）**：无索引输出由 stderr 文本变为 stdout JSON，字段 `event/root/resolved_dir/candidates/next.command/ask_user/note`；`dk check`/`dk sweep` 在该情形**退出码由 1 变 0**——靠非零退出码判「无索引」的 CI 脚本会静默失效，改用 `event == "dk.no_index"`；③ `validate_rel` 改跨平台判定（显式拒盘符前缀 + `Component::Prefix/RootDir/ParentDir`），非 Windows 上 `D:/abs` 也被拒（0.4.0 在 Linux/macOS 会放行）；④ 删除已成死代码的 `NO_INDEX_HINT` 与四处 `status:"uninitialized"` 分支。 | 0.4.0 的 tag 与 Release 保持不动（资产已被取用，无法判断是谁取走）。0.4.1 不新增能力：只把 0.4.0「设计与实现脱节」的那一处补上（无索引输出），并修一个只在非 Windows 暴露的路径校验 bug。两条对外变化单独点名，因为读 stderr / 退出码的下游脚本会因此静默失效。 |

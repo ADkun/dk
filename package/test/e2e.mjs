@@ -1,6 +1,6 @@
 /**
  * fake-ctx 端到端：不启动 DSH，直接按插件契约模拟 ctx，跑完插件壳的真实链路。
- * 断言五件事：①Config 探测失败不炸 ②六个工具按原生名注册 ③execute 转发到 dk serve 并拿到结果
+ * 断言五件事：①Config 探测失败不炸 ②七个工具按原生名注册 ③execute 转发到 dk serve 并拿到结果
  * ④系统提示词只加一段、order/文案符合 SPEC §6 ⑤换 root 会重启子进程。
  *
  * 前置：cargo build（debug 即可）。二进制可用环境变量 DK_BIN 指定。
@@ -151,7 +151,7 @@ console.log('== 第三层：/dk SKILL（按需载入，命令必须与提示词�
 const skill = readFileSync(join(SELF, 'skills', 'dk', 'SKILL.md'), 'utf8')
 ok('SKILL 带同一条跨库读法', /dk -C <目录> map <任务描述>/.test(skill) && /不要切过去写卡/.test(skill))
 ok('SKILL 里建库前先问人（别在别人的仓库里 dk_init）', /先问用户要不要/.test(skill))
-// A5 管的是所有会进上下文的文案，不只是提示词：六条工具描述同样每次都在。
+// A5 管的是所有会进上下文的文案，不只是提示词：七条工具描述同样每次都在。
 const a5 = (s) => !/read|write|edit|ask_user/.test(String(s).replace(/dk_\w+/g, ''))
 ok('A5：七条工具描述都不含 harness 工具名', EXPECT.every(n => a5(tools.get(n).description || '')),
   'dk:' + EXPECT.filter(n => !a5(tools.get(n).description || '')).join(','))

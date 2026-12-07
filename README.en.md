@@ -32,7 +32,7 @@
   <sub><a href="https://github.com/ADkun/dk/releases/download/v0.3.6/dk-promo.mp4">▶ Download the intro</a></sub>
 </p>
 
-> **Contents**: [What is dk](#what-is-dk) · [Why use it](#why-use-it) · [Install](#install) · [Quickstart](#quickstart-30-seconds) · [The card](#the-card) · [Six tools](#six-tools) · [CLI](#cli) · [Design trade-offs](#three-hard-boundaries) · [Compared with AOCI](#compared-with-aoci) · [Project layout](#project-layout) · [Self-test](#development-and-self-test) · [License](#license)
+> **Contents**: [What is dk](#what-is-dk) · [Why use it](#why-use-it) · [Install](#install) · [Quickstart](#quickstart-30-seconds) · [The card](#the-card) · [Seven tools](#seven-tools) · [CLI](#cli) · [Design trade-offs](#three-hard-boundaries) · [Compared with AOCI](#compared-with-aoci) · [Project layout](#project-layout) · [Self-test](#development-and-self-test) · [License](#license)
 
 ## What is dk
 
@@ -53,7 +53,7 @@ For the exact meaning of the four fields, see [the next section](#the-card).
 In a large repo, the bulk of an agent's cost of changing code isn't reading files — it's **finding them**: every session starts from grep, re-exploring the repository structure all over again — and still with no guarantee of full coverage.
 
 - **Pain** — traditional schemes (snapshots, baselines, approvals, evidence chains) turn "write a one-line summary" into "run a whole process", so the marginal cost exceeds rereading the source, nobody maintains it, and the index rots.
-- **Trade-off** — the marginal cost of a change must stay below the search cost it saves. That is why dk has only six tools, one plain-text index, and one write.
+- **Trade-off** — the marginal cost of a change must stay below the search cost it saves. That is why dk has only seven tools, one plain-text index, and one write.
 - **Bottom line** — governance strength comes from "cards written accurately + always retrievable + machine-verifiable", not from "proving governance happened".
 
 ## Install
@@ -63,7 +63,7 @@ dk itself is a CLI; to wire it into a harness, DSH uses a plugin, and other harn
 | What you do | When you need it |
 | --- | --- |
 | [Install the CLI](#install-the-cli) | For CLI / MCP, or the source plugin install (the npm plugin bundles a binary) |
-| [Wire into DSH](#wire-into-dsh) | On DSH, to get the six tools under their native names |
+| [Wire into DSH](#wire-into-dsh) | On DSH, to get the seven tools under their native names |
 | [Register an MCP server](#other-harnesses-mcp) | On any other MCP-capable harness |
 | Drop in a `/dk` skill | For proactive reminders |
 
@@ -125,7 +125,7 @@ Also drop in a skill copy, or `/dk` won't take effect inside DSH: copy `skills/d
 
 ### Other harnesses (MCP)
 
-No plugin needed: register `dk mcp` as a stdio MCP server. Tool names are under [Six tools](#six-tools); parameters come from MCP `tools/list`. Harnesses name their config fields differently — translate this set of values into their format:
+No plugin needed: register `dk mcp` as a stdio MCP server. Tool names are under [Seven tools](#seven-tools); parameters come from MCP `tools/list`. Harnesses name their config fields differently — translate this set of values into their format:
 
 ```json
 {
@@ -184,7 +184,7 @@ Two hashes make the card self-checking:
 
 > **A wrong S is worse than a missing S**: an outdated constraint makes the next model decide wrongly, while a missing one only makes it read one more file.
 
-## Six tools
+## Seven tools
 
 One implementation, three shells (CLI / MCP / DSH plugin) over the NDJSON entry of `dk serve`.
 
@@ -196,6 +196,7 @@ One implementation, three shells (CLI / MCP / DSH plugin) over the NDJSON entry 
 | `dk_get` | Full card by path, plus same-directory siblings and freshness | Known path — get it; before changing a file, check R and freshness |
 | `dk_put` | Write cards: `{entries:[{path,F,R,A,S}]}`, hashes computed for you; rename via `from`, delete via `remove`/`skip`, `dry_run` to preview a batch | Write back right after a change |
 | `dk_check` | Full health check: coverage, staleness, dangling cards, broken lines, bad R, plus soft-gate warnings and repairable broken lines (`--fix` re-signs in place) | Before wrap-up / in CI |
+| `dk_store` | Manage the zero-footprint store directory mapping (`<subdir>/.dk-idx`): `add` takes the parent dir (tool appends `.dk-idx`) / `list` / `rm`; same implementation as CLI `dk store` | When the index should travel with branches and the repo root stays free of dk artifacts |
 
 Here's what a search looks like (dozens of files in this repo; first two cards shown, bodies truncated):
 
