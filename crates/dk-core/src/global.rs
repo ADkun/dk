@@ -388,13 +388,19 @@ pub fn cmd_rm(cfg_path: &Path, root: &Path) -> Result<String> {
 
 // ---------- 相对路径校验 / 规范化 / 越界 ----------
 pub fn validate_rel(rel: &str) -> Result<()> {
-    let p = Path::new(rel);
-    if p.is_absolute() {
-        bail!("映射值必须是仓库内相对路径（收到绝对路径：{rel}）");
+    // 盘符前缀在非 Windows 上 Path::is_absolute() 为假、components 也不认 Prefix；
+    // 但 .dk-idx 会提交进 git、跨平台共用，带盘符的路径一律拒（与 §2.2.1 一致）。
+    let bytes = rel.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        bail!("映射值必须是仓库内相对路径（收到盘符前缀：{rel}）");
     }
-    for comp in p.components() {
-        if matches!(comp, Component::ParentDir) {
-            bail!("映射值不能含 '..'（收到：{rel}）");
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Prefix(_) | Component::RootDir => {
+                bail!("映射值必须是仓库内相对路径（收到绝对路径：{rel}）")
+            }
+            Component::ParentDir => bail!("映射值不能含 '..'（收到：{rel}）"),
+            _ => {}
         }
     }
     Ok(())
