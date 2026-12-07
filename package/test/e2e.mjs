@@ -7,7 +7,7 @@
  * 运行：node package/test/e2e.mjs（它是端到端脚本，不是 *.test.mjs，node --test 不会自动收它）
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, cpSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -398,6 +398,26 @@ let message = ''
 try { await bad.tools.get('dk_check').execute({}, { agent: {}, signal: undefined }) } catch (e) { message = String(e.message) }
 ok('二进制不存在时报可读错误', /无法启动|dk serve 退出/.test(message), message.slice(0, 120))
 ok('并提示改 binary 配置', /binary/.test(message))
+
+// 默认 binary（'dk'）+ PATH 无 dk + 无 vendor：必须给 npm 可操作提示，而不是底层 ENOENT。
+// 复制一份不含 target/vendor 的插件壳，强制走 resolveBinary 的最后一档（PATH 上的 'dk'）。
+const bare = join(TEMP, 'bare-pkg')
+rmSync(bare, { recursive: true, force: true })
+cpSync(join(SELF, 'package'), bare, { recursive: true })
+rmSync(join(bare, 'vendor'), { recursive: true, force: true })
+const bareMod = await import(pathToFileURL(join(bare, 'index.js')).href + '?bare=1')
+const bc = makeCtx(TEMP)
+bareMod.apply(bc.ctx, {})
+const savedPath = process.env.PATH
+process.env.PATH = ''
+let bareMsg = ''
+try {
+  try { await bc.tools.get('dk_check').execute({}, { agent: {}, signal: undefined }) } catch (e) { bareMsg = String((e && e.message) || e) }
+} finally { process.env.PATH = savedPath }
+ok('缺二进制（默认 dk + PATH 无 dk + 无 vendor）：提示 npm rebuild / install-scripts approve，而非底层 ENOENT',
+  /npm rebuild dsh-dk/.test(bareMsg) && /install-scripts approve/.test(bareMsg) && !/ENOENT/.test(bareMsg),
+  bareMsg.slice(0, 120))
+disposeAll({ effects: bc.effects })
 
 disposeAll({ effects }, second, up, bad)
 console.log('')
