@@ -1,4 +1,4 @@
 {
   "title": "dk repository index",
-  "description": "Brings the dk repository index into DSH: spawns dk serve, registers six native tools, and appends a system prompt."
+  "description": "Brings the dk repository index into DSH: spawns dk serve, registers seven native tools, and appends a system prompt."
 }

@@ -285,7 +285,7 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 node scripts/version.mjs                   # the three versions agree (CI's first gate)
 node --test package/test/prompt.test.mjs   # plugin-shell unit tests (cargo build first)
-node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 80 assertions
+node package/test/e2e.mjs                  # plugin-shell e2e: fake ctx runs the real link, 81 assertions
 node scripts/check-maintain.mjs            # maintenance consistency: version lockstep / assertion count / doc budget / reference check / prompt alignment / doc map
 dk check                                   # whether this repo's index is consistent (CI's last step)
 ```
