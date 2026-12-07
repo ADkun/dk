@@ -8,3 +8,6 @@ _tmp/
 # 编辑器与系统噪声
 .DS_Store
 *.swp
+
+# 运行时安装的 dk 二进制目录（构建/下载产物，不提交）
+/package/vendor/
