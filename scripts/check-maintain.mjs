@@ -118,12 +118,17 @@ for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specT
   bad.push('工具清单不一致：实际 mcp.rs tool_specs 有 ' + actualTools.size + ' 个（' + toolNames(actualTools) + '）；' + label + ' 写了 ' + set.size + ' 个（' + toolNames(set) + '）；差异：' + delta);
 }
 
-// 7b. 数字口径：文档里的「六/七/八…工具」与英文 six/seven… tools 必须等于实际数量。
-//     盲区：只比名字集合时，把「## 七个工具」改成「六个工具」而 7 行不动，集合仍相等，必须另外比数字。
+// 7b. 数字口径：文档声明的工具数（六/七… 与 six/seven…）必须等于 mcp.rs 实际数。
+//     严格档（阻断）：数字 + 量词(个/条/份) + 已知修饰(原生/索引/MCP/内置/可用) + 工具/tools。
+//       漏掉 MCP 这类修饰，曾让「六个 MCP 工具」假绿（Auditor 实据）。
+//     广扫档（不阻断，进「待确认」）：数字 + 1~3 段短修饰 + 工具/tools；严格档没覆盖的一律列出，宁可多报，不许假绿。
+//     历史排除：按章节整段截断 SPEC §12 变更记录（含 v0.3.14 等历史行），不是按句式猜。
 const CN_NUM = { '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
 const EN_NUM = { six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const lineOf = (text, idx) => text.slice(0, idx).split('\n').length;
+const specCurrent = norm(read('SPEC.md')).split('\n## 12. 变更记录')[0]; // 历史按章节整段截断，不按句式猜
 const numeralFiles = [
-  ['SPEC.md', norm(read('SPEC.md')).split('\n## 12.')[0]], // §12 是历史记录，不参与当前口径
+  ['SPEC.md', specCurrent],
   ['README.md', read('README.md')],
   ['README.en.md', read('README.en.md')],
   ['package/package.json', read('package/package.json')],
@@ -134,22 +139,42 @@ const numeralFiles = [
   ['package/index.js', read('package/index.js')],
   ['package/lib/client.js', read('package/lib/client.js')],
 ];
+const CN_STRICT = /([六七八九十])\s*(?:个|条|份)?\s*(?:原生|索引|MCP|内置|可用)?\s*工具/g;
+const EN_STRICT = /(six|seven|eight|nine|ten)\s+(?:native\s+|index\s+|MCP\s+)?tools?/gi;
+const CN_STRICT_ONE = /^([六七八九十])\s*(?:个|条|份)?\s*(?:原生|索引|MCP|内置|可用)?\s*工具$/;
+const EN_STRICT_ONE = /^(six|seven|eight|nine|ten)\s+(?:native\s+|index\s+|MCP\s+)?tools?$/i;
+const CN_BROAD = /([六七八九十])(?:\s*[^\s，。；、！？：\n]{1,6}){1,3}\s*工具/g;
+const EN_BROAD = /(six|seven|eight|nine|ten)\s+(?:[A-Za-z0-9_-]+\s+){1,3}tools?/gi;
+const pending = [];
 for (const [file, text] of numeralFiles) {
-  for (const m of text.matchAll(/([六七八九十])\s*(?:个|条)?\s*(?:原生|索引)?\s*工具/g)) {
-    if (CN_NUM[m[1]] !== actualTools.size) bad.push(file + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+  for (const m of text.matchAll(CN_STRICT)) {
+    if (CN_NUM[m[1]] !== actualTools.size) bad.push(file + ':' + lineOf(text, m.index) + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
   }
-  for (const m of text.matchAll(/(six|seven|eight|nine|ten)\s+(?:native\s+|index\s+)?tools?/gi)) {
-    if (EN_NUM[m[1].toLowerCase()] !== actualTools.size) bad.push(file + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+  for (const m of text.matchAll(EN_STRICT)) {
+    if (EN_NUM[m[1].toLowerCase()] !== actualTools.size) bad.push(file + ':' + lineOf(text, m.index) + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+  }
+}
+for (const [file, text] of numeralFiles) {
+  for (const re of [CN_BROAD, EN_BROAD]) {
+    for (const m of text.matchAll(re)) {
+      if (CN_STRICT_ONE.test(m[0]) || EN_STRICT_ONE.test(m[0])) continue;
+      pending.push(file + ':' + lineOf(text, m.index) + '「' + m[0] + '」（实际 ' + actualTools.size + ' 个工具，请确认这句说的是工具数）');
+    }
   }
 }
 // §3 开头的「七个，名字固定…」不是「N 工具」句式，单独取行首中文数字
 const spec3Lead = (spec3.trim().split('\n').map((s) => s.trim()).filter(Boolean)[0]) || '';
 const leadNum = spec3Lead.match(/^([六七八九十])/);
-if (leadNum && CN_NUM[leadNum[1]] !== actualTools.size) bad.push('SPEC §3 开头写「' + spec3Lead.slice(0, 24) + '…」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+if (leadNum && CN_NUM[leadNum[1]] !== actualTools.size) bad.push('SPEC.md §3 开头写「' + spec3Lead.slice(0, 24) + '…」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+
+if (pending.length) {
+  console.error('… 待确认（广扫命中，未阻断，请人工确认 ' + pending.length + ' 条）：');
+  for (const line of pending) console.error('  · ' + line);
+}
 
 if (bad.length) {
   for (const line of bad) console.error('✗ ' + line);
   console.error('\n维护一致性检查未通过：' + bad.length + ' 条');
   process.exit(1);
 }
-console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、工具 ' + actualTools.size + ' 个三处一致、文档预算、引用可查、提示词同形、文档地图');
+console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、工具 ' + actualTools.size + ' 个三处一致、文档预算、引用可查、提示词同形、文档地图' + (pending.length ? '；待确认 ' + pending.length + ' 条（见上）' : ''));
