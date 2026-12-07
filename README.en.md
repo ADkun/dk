@@ -162,7 +162,7 @@ dk check                                   # full health check; exits 1 when not
 > - The `path` you write must be an **existing, managed** file — that's why we demo with `AGENTS.md`; making up `src/a.rs` when the repo has no such file gets rejected.
 > - `dk init` writes `AGENTS.md`, which is itself managed — so in the smallest repo the first `dk check` reports "2 files managed / 1 card / 50.0%". Write a card for the remaining file (or pass `skip:true` to `dk_put`) and it's back to 100% — this isn't a trap, it's what [hard boundary 1](#three-hard-boundaries) demands: no file may silently bypass the index.
 
-On the model side you don't type commands at all: six MCP tools, one call per card.
+On the model side you don't type commands at all: seven MCP tools, one call per card.
 
 ## The card
 
