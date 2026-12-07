@@ -9,7 +9,7 @@ use crate::check;
 use crate::search::{parent_dir, Index};
 use crate::store::{PutEntry, Store};
 use crate::sweep;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -28,6 +28,21 @@ pub const NO_INDEX_HINT: &str = "此目录里没有 dk 索引（dk 不上溯：-
 /// CLI 的 sweep / check 与 serve 侧共用这段前置判断：目录不存在 ≠ 没有索引。同一个事实
 /// 两套答案会把人引到错误的下一步（审查 P2-3：map 说「工作目录不存在」，check 说「先问这个
 /// 仓库的人」）。
+/// 长驻/CLI 共用：假定调用方已 reroute；未初始化则发现/自愈。
+/// 返回 Some(report)=需上报（未就绪/歧义），None=就绪可继续。
+pub fn ensure_ready(store: &mut Store) -> Result<Option<Value>> {
+    if store.is_initialized() {
+        return Ok(None);
+    }
+    match crate::discovery::selfheal(store)? {
+        crate::discovery::Outcome::Bound => {
+            store.reroute()?;
+            Ok(None)
+        }
+        crate::discovery::Outcome::Report(v) => Ok(Some(v)),
+    }
+}
+
 pub fn require_repo(store: &Store) -> Result<()> {
     if !store.root().is_dir() {
         bail!(
@@ -41,8 +56,8 @@ pub fn require_repo(store: &Store) -> Result<()> {
     Ok(())
 }
 
-pub const TOOLS: [&str; 6] = [
-    "dk_init", "dk_map", "dk_get", "dk_put", "dk_sweep", "dk_check",
+pub const TOOLS: [&str; 7] = [
+    "dk_init", "dk_map", "dk_get", "dk_put", "dk_sweep", "dk_check", "dk_store",
 ];
 
 pub fn handle(store: &Store, tool: &str, args: &Value) -> Result<Value> {
@@ -68,6 +83,7 @@ pub fn handle(store: &Store, tool: &str, args: &Value) -> Result<Value> {
         "put" => put(store, args),
         "sweep" => sweep_tool(store, args),
         "check" => check_tool(store),
+        "store" => store_tool(store, args),
         _ => unreachable!("TOOLS 与上面的分支必须一一对应"),
     }
 }
@@ -88,6 +104,7 @@ fn arg_keys(name: &str) -> &'static [&'static str] {
         "get" => &["paths"],
         "put" => &["entries", "drop_bad", "dry_run"],
         "sweep" => &["limit"],
+        "store" => &["op", "dir"],
         _ => &[],
     }
 }
@@ -233,21 +250,34 @@ fn arg_usize(args: &Value, key: &str, dflt: usize) -> Result<usize> {
 }
 
 fn init(store: &Store, args: &Value) -> Result<Value> {
-    // 先校验参数再动手：类型不对却在仓库里留下一个 .dk/，等于用报错换半个索引。
-    // 受管块是索引的常驻入口，默认就写；只有显式传 false 才跳过。
-    // 类型不符直接报错、不退回默认值："false" 这类字符串静默当 true 会让人以为关掉了。
+    // 零足迹（relocated）模式默认不写根 AGENTS.md；默认仓库仍写。--agents 可强制。
+    let default_block = !store.is_relocated();
     let want_block = match args.get("agents") {
-        None => true,
+        None => default_block,
         Some(Value::Bool(b)) => *b,
         Some(other) => bail!("agents 必须是布尔值（收到 {other}）"),
     };
     let existed = store.is_initialized();
     store.ensure_layout()?;
+    // 重定位模式：写 root.ref（从 .dk-idx 上溯到仓库根的相对路径），供发现/自愈确认归属。
+    let mut root_ref = Value::Null;
+    if store.is_relocated() {
+        if let Some(rel) = store.dir_rel() {
+            let depth = rel.split('/').filter(|s| !s.is_empty()).count();
+            let mut p = "../".repeat(depth);
+            while p.ends_with('/') {
+                p.pop();
+            }
+            let rf = store.dir().join("root.ref");
+            std::fs::write(&rf, format!("{p}\n")).with_context(|| format!("写 {}", rf.display()))?;
+            root_ref = json!(p);
+        }
+    }
     let block = if want_block {
         match agents::upsert(store.root()) {
             Ok(o) => o.as_str(),
             Err(e) => return Err(e.context(
-                ".dk/ 与 .dkignore 已建；AGENTS.md 受管块没写（索引本身还没建，要靠 dk_put 建卡）",
+                "存储目录已建；AGENTS.md 受管块没写（索引本身还没建，要靠 dk_put 建卡）",
             )),
         }
     } else {
@@ -256,8 +286,11 @@ fn init(store: &Store, args: &Value) -> Result<Value> {
     Ok(json!({
         "status": if existed { "exists" } else { "created" },
         "root": store.root().display().to_string(),
+        "dir": store.dir().display().to_string(),
+        "relocated": store.is_relocated(),
         "index": store.index_file().display().to_string(),
         "ignore": store.ignore_path().display().to_string(),
+        "root_ref": root_ref,
         "agents": { "file": agents::FILE, "status": block },
         "next": [
             "人：确认 .dkignore 排除范围（生成物、第三方、理论原文目录等）",
@@ -602,8 +635,8 @@ impl Coverage {
 
 /// 覆盖率 + 未建卡样例。只走目录树与已建卡集合，不哈希（10 万文件约 0.6 s）。
 fn coverage(store: &Store) -> Result<Coverage> {
-    let rules = crate::ignore_rules::Rules::load(store.root())?;
-    let all = sweep::walk(store.root(), &rules)?.files;
+    let rules = crate::ignore_rules::Rules::load(store.root(), &store.ignore_path())?;
+    let all = sweep::walk(store.root(), &rules, store.dir_rel())?.files;
     let (cards, _) = store.load()?;
     let carded: std::collections::BTreeSet<String> = cards.into_iter().map(|c| c.path).collect();
     let mut sample = Vec::new();
@@ -726,6 +759,37 @@ fn put(store: &Store, args: &Value) -> Result<Value> {
             "覆盖完整"
         },
     }))
+}
+
+/// 映射管理工具：薄封装 crate::global 的 cmd_add/cmd_list/cmd_rm（与 CLI dk store 同一实现）。
+/// root = 服务端已解析的仓库根，故调用方只给 dir=<子目录>（工具自动追加 .dk-idx）。
+fn store_tool(store: &Store, args: &Value) -> Result<Value> {
+    let op = args
+        .get("op")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("需要 op: add | list | rm"))?;
+    let cfg = store.cfg_path();
+    match op {
+        "add" => {
+            let dir = args.get("dir").and_then(|v| v.as_str()).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "add 需要 dir=<子目录>（只给父目录，工具自动追加 /{}）",
+                    crate::global::STORE_DIR_NAME
+                )
+            })?;
+            let msg = crate::global::cmd_add(cfg, store.root(), dir)?;
+            Ok(json!({"op": "add", "ok": true, "message": msg}))
+        }
+        "list" => {
+            let msg = crate::global::cmd_list(cfg)?;
+            Ok(json!({"op": "list", "ok": true, "message": msg}))
+        }
+        "rm" => {
+            let msg = crate::global::cmd_rm(cfg, store.root())?;
+            Ok(json!({"op": "rm", "ok": true, "message": msg}))
+        }
+        other => bail!("op 只能是 add / list / rm（收到 {other}）"),
+    }
 }
 
 fn sweep_tool(store: &Store, args: &Value) -> Result<Value> {
@@ -876,3 +940,101 @@ mod tests {
         assert!(err.contains("不成对"), "{err}");
     }
 }
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+    use crate::global::{norm_key, save_to, Entry, GlobalConfig};
+    use crate::store::Store;
+    use serde_json::json;
+    use std::fs;
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    // T13: 重定位 init 三件套（不写根 AGENTS.md、写 root.ref 与 .gitignore）
+    #[test]
+    fn init_relocated_zero_footprint() {
+        let root = tmp("sv_init_reloc");
+        fs::create_dir_all(root.join("mod/.dk-idx")).unwrap();
+        let cfg = root.join("cfg/config.json");
+        let mut c = GlobalConfig::default();
+        c.mappings.insert(
+            norm_key(&root).unwrap(),
+            Entry { store: "mod/.dk-idx".into(), source: "manual".into(), bound_at: None },
+        );
+        save_to(&cfg, &c).unwrap();
+        let store = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        let v = handle(&store, "dk_init", &json!({})).unwrap();
+        assert_eq!(v["relocated"], true);
+        assert_eq!(v["agents"]["status"], "skipped");
+        assert!(!root.join("AGENTS.md").exists(), "零足迹不写根 AGENTS.md");
+        assert_eq!(fs::read_to_string(root.join("mod/.dk-idx/root.ref")).unwrap().trim(), "../..");
+        assert!(root.join("mod/.dk-idx/.gitignore").exists());
+    }
+    // T11: ensure_ready 单候选自动绑定 + 就绪
+    #[test]
+    fn ensure_ready_autobinds_and_initialized() {
+        let root = tmp("sv_ready");
+        fs::create_dir_all(root.join("mod/.dk-idx")).unwrap();
+        fs::write(root.join("mod/.dk-idx/map.txt"), "#dk-tok:v1\n").unwrap();
+        fs::write(root.join("mod/.dk-idx/root.ref"), "../..\n").unwrap();
+        let cfg = root.join("cfg/config.json");
+        let mut store = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        assert!(!store.is_initialized());
+        let r = ensure_ready(&mut store).unwrap();
+        assert!(r.is_none());
+        assert!(store.is_initialized());
+        assert_eq!(store.dir(), root.join("mod/.dk-idx"));
+        assert_eq!(crate::global::load_from(&cfg).unwrap().0.mappings.len(), 1);
+    }
+}
+
+
+#[cfg(test)]
+mod store_tool_tests {
+    use super::*;
+    use crate::store::Store;
+    use serde_json::json;
+    use std::fs;
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    #[test]
+    fn dk_store_add_list_rm_via_handle() {
+        let root = tmp("sv_store");
+        let cfg = root.join("cfg/config.json");
+        let store = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        let v = handle(&store, "dk_store", &json!({"op":"add","dir":"mod"})).unwrap();
+        assert_eq!(v["op"], "add");
+        let c = crate::global::load_from(&cfg).unwrap().0;
+        assert_eq!(
+            c.mappings.get(&crate::global::norm_key(&root).unwrap()).unwrap().store,
+            "mod/.dk-idx"
+        );
+        let l = handle(&store, "dk_store", &json!({"op":"list"})).unwrap();
+        assert!(l["message"].as_str().unwrap().contains("mod/.dk-idx"));
+        let r = handle(&store, "dk_store", &json!({"op":"rm"})).unwrap();
+        assert!(r["message"].as_str().unwrap().contains("已删除"));
+    }
+    #[test]
+    fn dk_store_add_requires_dir() {
+        let root = tmp("sv_store_nodir");
+        let cfg = root.join("cfg/config.json");
+        let store = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        assert!(handle(&store, "dk_store", &json!({"op":"add"})).is_err());
+    }
+    #[test]
+    fn dk_store_bad_op_errors() {
+        let root = tmp("sv_store_badop");
+        let cfg = root.join("cfg/config.json");
+        let store = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        assert!(handle(&store, "dk_store", &json!({"op":"nope"})).is_err());
+    }
+}
+

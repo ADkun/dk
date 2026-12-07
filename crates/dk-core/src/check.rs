@@ -121,7 +121,7 @@ impl Report {
 
 pub fn run(store: &Store) -> Result<Report> {
     let root = store.root();
-    let rules = Rules::load(root)?;
+    let rules = Rules::load(root, &store.ignore_path())?;
     let mut rep = Report {
         ignore_warnings: rules.bad_patterns().to_vec(),
         ..Default::default()
@@ -149,7 +149,7 @@ pub fn run(store: &Store) -> Result<Report> {
         }
     }
 
-    let files = sweep::walk(root, &rules)?.files;
+    let files = sweep::walk(root, &rules, store.dir_rel())?.files;
     rep.managed = files.len();
 
     // 同一路径多张卡：保留先出现的，后面的算重复。

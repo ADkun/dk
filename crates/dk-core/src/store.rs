@@ -235,6 +235,14 @@ pub fn limits_schema_help() -> String {
 pub struct Store {
     root: PathBuf,
     dir: PathBuf,
+    /// 存储目录相对仓库根的路径（relocated 模式为 Some("libOpenGaussbk/.dk-idx")；默认 None）。
+    dir_rel: Option<String>,
+    /// 是否重定位（dir != root/.dk）。驱动 .dkignore 位置、.dk-idx 排除、AGENTS.md 默认等。
+    relocated: bool,
+    /// 显式指定的存储目录（--store-dir / env），reroute 时复用。
+    store_dir_override: Option<PathBuf>,
+    /// 全局映射配置文件路径（生产 config_path()；单测可注入以并行安全）。
+    cfg_path: PathBuf,
     /// 本仓生效的软门阈值（默认值被 `.dk/config.json` 覆盖后的结果）。
     limits: Limits,
     /// `.dk/config.json` 的解析问题（未知键 / 类型不对 / 坏 JSON）。只在这里攒着，
@@ -244,15 +252,40 @@ pub struct Store {
 
 impl Store {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        Self::open_opts(root, None)
+    }
+
+    /// 带显式存储目录的构造；全局配置用生产路径 config_path()。
+    pub fn open_opts(root: impl AsRef<Path>, store_dir: Option<&Path>) -> Result<Self> {
+        Self::open_with_cfg(root, store_dir, crate::global::config_path())
+    }
+
+    /// 带显式存储目录 + 显式全局配置路径的构造（单测注入，避开进程级 env）。
+    pub fn open_with_cfg(
+        root: impl AsRef<Path>,
+        store_dir: Option<&Path>,
+        cfg_path: impl AsRef<Path>,
+    ) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
-        let dir = root.join(".dk");
+        let cfg_path = cfg_path.as_ref().to_path_buf();
+        let (dir, dir_rel) = crate::global::resolve_dir_in(&root, store_dir, &cfg_path)?;
+        let relocated = dir != root.join(".dk");
         let (limits, config_warnings) = Limits::from_config(&dir);
         Ok(Self {
             root,
             dir,
+            dir_rel,
+            relocated,
+            store_dir_override: store_dir.map(|p| p.to_path_buf()),
+            cfg_path,
             limits,
             config_warnings,
         })
+    }
+
+    /// 全局映射配置文件路径（自愈时读写映射用）。
+    pub fn cfg_path(&self) -> &Path {
+        &self.cfg_path
     }
 
     pub fn root(&self) -> &Path {
@@ -261,6 +294,30 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// 存储目录相对仓库根的路径（默认仓库返回 None）。
+    pub fn dir_rel(&self) -> Option<&str> {
+        self.dir_rel.as_deref()
+    }
+
+    /// 是否重定位模式（dir 不在 root/.dk）。
+    pub fn is_relocated(&self) -> bool {
+        self.relocated
+    }
+
+    /// 按当前映射/显式值重新解析 dir（serve 每请求、自愈后调用）。并重读阈值。
+    pub fn reroute(&mut self) -> Result<()> {
+        let (dir, dir_rel) = crate::global::resolve_dir_in(
+            &self.root,
+            self.store_dir_override.as_deref(),
+            &self.cfg_path,
+        )?;
+        self.relocated = dir != self.root.join(".dk");
+        self.dir = dir;
+        self.dir_rel = dir_rel;
+        self.reload_config();
+        Ok(())
     }
 
     /// 本仓生效的软门阈值（`.dk/config.json` 覆盖后的结果）。
@@ -346,7 +403,11 @@ impl Store {
     }
 
     pub fn ignore_path(&self) -> PathBuf {
-        self.root.join(".dkignore")
+        if self.relocated {
+            self.dir.join(".dkignore")
+        } else {
+            self.root.join(".dkignore")
+        }
     }
 
     /// 主索引路径。分片模式（M4）会在这里按 `path` 顶层目录路由到
@@ -364,6 +425,12 @@ impl Store {
         let ignore = self.ignore_path();
         if !ignore.exists() {
             fs::write(&ignore, DEFAULT_IGNORE)?;
+        }
+        if self.relocated {
+            let gi = self.dir.join(".gitignore");
+            if !gi.exists() {
+                fs::write(&gi, "lock\n*.tmp\n")?;
+            }
         }
         Ok(())
     }
@@ -451,7 +518,7 @@ impl Store {
             bail!("entries 不能为空");
         }
         self.ensure_layout()?;
-        let rules = Rules::load(self.root())?;
+        let rules = Rules::load(self.root(), &self.ignore_path())?;
         let before_raw = self.read_map_raw()?;
 
         let mut map: BTreeMap<String, Card> = BTreeMap::new();
@@ -504,7 +571,7 @@ impl Store {
             }
             // 一次收口：形态 / 是否在库内 / walk 会不会收它 / 正名，全在 managed 里判。
             // 少了这一步就会造出「写得进索引、检索永远看不到」的失联卡，并让 check 永久报错。
-            let path = match managed::verify(self.root(), &rules, &e.path) {
+            let path = match managed::verify(self.root(), &rules, &e.path, self.dir_rel()) {
                 Verdict::Managed { rel } => rel,
                 Verdict::Rejected(why) => {
                     report.rejected.push(format!("{}（{why}）", e.path));
@@ -1500,3 +1567,48 @@ mod tests {
         assert!(raw.contains(HEADER_NOTE), "索引头应含提醒：{raw}");
     }
 }
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+    use std::fs;
+    fn tmp(tag: &str) -> PathBuf {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    // T14: reroute 感知映射变更（热更）
+    #[test]
+    fn reroute_picks_new_mapping() {
+        let root = tmp("st_reroute");
+        fs::create_dir_all(root.join("modA/.dk-idx")).unwrap();
+        fs::create_dir_all(root.join("modB/.dk-idx")).unwrap();
+        let cfg = root.join("cfg/config.json");
+        let mut c = crate::global::GlobalConfig::default();
+        c.mappings.insert(
+            crate::global::norm_key(&root).unwrap(),
+            crate::global::Entry { store: "modA/.dk-idx".into(), source: "manual".into(), bound_at: None },
+        );
+        crate::global::save_to(&cfg, &c).unwrap();
+        let mut s = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        assert!(s.is_relocated());
+        assert_eq!(s.dir(), root.join("modA/.dk-idx"));
+        c.mappings.get_mut(&crate::global::norm_key(&root).unwrap()).unwrap().store = "modB/.dk-idx".into();
+        crate::global::save_to(&cfg, &c).unwrap();
+        s.reroute().unwrap();
+        assert_eq!(s.dir(), root.join("modB/.dk-idx"));
+    }
+    // T15: 默认仓库向后兼容
+    #[test]
+    fn default_backward_compat() {
+        let root = tmp("st_compat");
+        let cfg = root.join("cfg/config.json");
+        let s = Store::open_with_cfg(&root, None, &cfg).unwrap();
+        assert!(!s.is_relocated());
+        assert_eq!(s.dir(), root.join(".dk"));
+        assert_eq!(s.ignore_path(), root.join(".dkignore"));
+        assert!(s.dir_rel().is_none());
+    }
+}
+

@@ -103,7 +103,35 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 | 人主动声明的范围外 | 路径模式（`docs/theory/**`），文件顶部 | 人，一次写清 |
 | 模型判断不值得建卡 | 精确路径，追加在 `# dk:proposed` 分节下 | `dk_put {skip:true}` 追加，人可删 |
 
-**不受管路径**（无需声明，程序内置）：`.git/`、`.dk/`、`node_modules/`、`target/`、`.venv/`、`__pycache__/`、`.idea/`（7 个内置目录名，任何层级都跳过）；34 个已知二进制扩展名（`.png/.jpg/.woff2/.zip/.exe` 等，`.svg` 故意不在列——它是文本）；大于 1 MiB 的单文件；`.dkignore` 自身。
+**不受管路径**（无需声明，程序内置）：`.git/`、`.dk/`、`node_modules/`、`target/`、`.venv/`、`__pycache__/`、`.idea/`（7 个内置目录名，任何层级都跳过）；34 个已知二进制扩展名（`.png/.jpg/.woff2/.zip/.exe` 等，`.svg` 故意不在列——它是文本）；大于 1 MiB 的单文件；`.dkignore` 自身。重定位模式下，解析出的存储目录（`.dk-idx`）按 **dir 相对路径**被 `walk`/`check` 排除（不靠内置名单，因映射值可配）。
+
+### 2.2.1 零足迹重定位（`.dk-idx`）与全局映射
+
+适用：希望索引随分支走、可提交进 git，且**仓库根零 dk 产物**（单用户、显式 setup）。默认（未映射）仓库行为不变。
+
+**存储目录解析**（`Store::open` → `resolve_dir`）：优先级 `--store-dir` / `$DK_STORE_DIR` > 全局映射 > 默认 `root/.dk`。映射值为**仓库内相对 store 目录全路径**（= `<子目录>/.dk-idx`；拒绝对路径、`..`、符号链接越界）；解析出的 `dir` 必须在仓库内（仓库外仅 `$DK_STORE_DEBUG_OUTSIDE=1` 调试放行）。`root` 仍是索引边界与读源码基准，`dir` 只是存放位置。
+
+**全局映射** `~/.dk/config.json`（`$DK_CONFIG_DIR` 可改目录）：
+
+```json
+{ "version": 1, "strict": false, "auto_bind": true,
+  "mappings": { "<norm_key(仓库根绝对路径)>": { "store": "libOpenGaussbk/.dk-idx", "source": "manual|auto", "bound_at": "<RFC3339>" } } }
+```
+
+- `norm_key`：canonicalize → 去 `\\?\` 前缀 → `\`→`/` → 盘符小写 → 去尾斜杠。
+- 不存在=合法（全默认）；坏 JSON=硬错误**不回落**；字段坏值告警并忽略该条；原子写 tmp+rename。
+- `strict=true`：未映射的仓库**拒绝回落**（防止在根上静默长出 `.dk`）。
+- 存储目录名 `STORE_DIR_NAME=".dk-idx"` 由工具内置追加，**用户不输入**：`dk store add <root> <subdir>` 只给『父目录（你管辖的模块目录）』，工具算 `<subdir>/.dk-idx` 作映射值（传入已含 `/.dk-idx` 则不重复追加）。
+- 子命令：`dk store add <root> <subdir>` / `dk store list`（展示子目录 + 最终 store 路径）/ `dk store rm <root>`。
+- DSH 内对应 MCP 工具 `dk_store`（`op=add|list|rm`，`dir=<子目录>`）：与 CLI `dk store` **同一 core 实现**，无需 shell 调二进制。
+
+**每请求重解**：`dk serve` / `dk mcp` 在每个请求边界 `reroute`（重跑 `resolve_dir`）再分发，效果 == CLI、改映射无需重启。
+
+**发现/自愈**（store 缺失或未初始化时触发）：① git 快路径 `git -C <root> ls-files -- '*/.dk-idx/map.txt'` + 文件系统兜底（从 root 向下确定性全扫找 `.dk-idx`，剪枝 `.git/.dk/node_modules/target/构建产物`，不跟符号链接，无时间预算/无硬深度限）；② 归属判定：`.dk-idx/root.ref`（从 `.dk-idx` 上溯到仓库根的相对路径）解析出的目录 `==` 当前仓库根且是其祖先；③ 分流：0 候选→`dk.no_index` 建议 init；恰 1 可信且无活旧映射→自动 upsert 映射 + reroute + **重试一次**（静默 + stderr 审计）；旧映射仍活且另有候选 / ≥2 候选 / 有但不声称本根→`dk.two_indexes` / `dk.multi_candidates` / `dk.store_drift` 上报，**不自动绑定**；自动绑定只写映射文件，绝不 `ensure_layout`/建目录；④ 上报结构 `{ "event", "root", <字段>, "next": { "command", "ask_user", "note" } }`（中文、可被 agent 直接执行）。
+
+**提交语义**：整份 `.dk-idx/`（`map.txt`/`config.json`/`.dkignore`/`root.ref`）**提交进 git**；仅 `.dk-idx/.gitignore` 忽略 `lock` 与 `*.tmp`。**不** gitignore `.dk-idx` 本身、**不**写 `.git/info/exclude`。
+
+**零足迹模式默认不写根 `AGENTS.md`**（`--agents` 可强制）；未映射仓库仍写。
 
 判二进制有两条口径，故意分开：**排除**看扩展名（确定性、可预测，不会因为读不到内容而变化）；**打 flag** 看内容（`dk_sweep` 读前 100 KB，含 NUL 就标 `binary`，交给模型判断值不值得建卡）。用「前 8000 B 含 NUL」当排除条件会把 `data/blob.txt` 放进来、把纯文本 `data/logo.png` 踢出去。
 
@@ -200,7 +228,7 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 
 显式传 `allow_partial: true` 才给结果，且头部永久带两件东西：`coverage: { managed, carded, uncarded, pct }` 与 `partial: "本结果不含 <路径列表>"`。
 
-**只覆盖当前仓库。** 索引以一个仓库根为界，六个工具都没有 `root` 参数（一次 `dk serve` 只服务一个 root，§9.3）。要看别的仓库的源码：`dk -C <目录> map <任务描述>` / `dk -C <目录> get <路径>` 只读查看（`-C` 是全局旗标，`dk` 自己不上溯；那个仓库的索引不全时会回 `incomplete`，加 `--allow-partial` 就拿得到结果）；**不要切会话目录过去写卡**——切过去以后 `dk_put` 写的就是那个仓库的索引。
+**只覆盖当前仓库。** 索引以一个仓库根为界，各工具都没有 `root` 参数（`dk_store` 用服务端已解析的仓库根）（一次 `dk serve` 只服务一个 root，§9.3）。要看别的仓库的源码：`dk -C <目录> map <任务描述>` / `dk -C <目录> get <路径>` 只读查看（`-C` 是全局旗标，`dk` 自己不上溯；那个仓库的索引不全时会回 `incomplete`，加 `--allow-partial` 就拿得到结果）；**不要切会话目录过去写卡**——切过去以后 `dk_put` 写的就是那个仓库的索引。
 
 `<任务描述>` 不能省：`dk -C <目录> map` 没有任务只回一份目录树，拿不到卡片——只给命令不给参数，等于让人以为跨库读法不管用，然后退回搜文件。
 
@@ -234,7 +262,7 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 **写入前一次性过全部硬门（§8）**，任一项不过就整条拒收并写进 `rejected`——绝不「先写进去再让 check 报错」。一个普通文件名（`img/logo@2x.png`）能永久弄坏索引，这不是边缘情况。
 
 ### dk_check
-六个工具之一（CLI / `dk serve` / `dk mcp` / 插件壳都注册它，壳里没有第二份判断）。全量并行体检，输出六类问题：坏行 / 过期 / 未建卡 / 失联（有卡但文件不在受管范围）/ 坏 R / 重复；另加两类附加信息：`.dkignore` 坏模式告警，与软门告警（§8，卡已写进去，只是超建议长度、不阻断）。摘要分两段——阻断项（过期 / 失联 / 未建卡 / 坏 R / 坏行 / 可修复 / 重复 / `.dkignore` 坏模式）决定「一致」与否；软门与 AGENTS.md 受管块现状单列在「建议（不阻断）」段，不与硬错并列（否则会读出「软门 7 ｜ 一致」这种自相矛盾）。软门阈值可由 `.dk/config.json` 覆盖（§8）。
+各工具之一（CLI / `dk serve` / `dk mcp` / 插件壳都注册它，壳里没有第二份判断）。全量并行体检，输出六类问题：坏行 / 过期 / 未建卡 / 失联（有卡但文件不在受管范围）/ 坏 R / 重复；另加两类附加信息：`.dkignore` 坏模式告警，与软门告警（§8，卡已写进去，只是超建议长度、不阻断）。摘要分两段——阻断项（过期 / 失联 / 未建卡 / 坏 R / 坏行 / 可修复 / 重复 / `.dkignore` 坏模式）决定「一致」与否；软门与 AGENTS.md 受管块现状单列在「建议（不阻断）」段，不与硬错并列（否则会读出「软门 7 ｜ 一致」这种自相矛盾）。软门阈值可由 `.dk/config.json` 覆盖（§8）。
 坏行里「正文合法、且 `@<h8>` 仍等于当前源码哈希」的另列为 `repairable`——这类只是 `#hash` 被手改而失配，`dk check --fix` 就地重签即可，不必重读重写；`@<h8>` 对不上的属 stale，只能重读重写。
 **未建完时非零退出**（漏建必须可见）。
 
@@ -245,11 +273,11 @@ S 的双问铁律：能否从 path+F+R+A 推出？能推出就不写。不写会
 
 | 壳 | 会话目录 → 仓库根 |
 |---|---|
-| DSH 插件 | 从 `workingDirectory` 起向上找 `.dk/`，其次 `.git/`，都没有才用原目录 |
-| MCP 壳 / `dk serve` | 不处理：宿主给什么用什么（配置里写清楚） |
+| DSH 插件 | `workingDirectory` 起：先按全局映射（`~/.dk`）做仓库根最长前缀匹配；否则向上找 `.git`；再否则用会话目录。**不把含 `.dk-idx` 的目录当根**（`.dk-idx` 在子目录，是 store 不是 root）|
+| MCP 壳 / `dk serve` | 不处理 `root`；但存储目录 `dir` 每请求按全局映射重解（见 §2.2.1）|
 
-目录不存在时六个工具直接回「工作目录不存在：…」，**不说「没有索引」**——后者会让人照着
-提示在错的地方再建一份 `.dk/`。目录存在但还没有 `.dk/` 时，才回 `status:"uninitialized"`。
+目录不存在时各工具直接回「工作目录不存在：…」，**不说「没有索引」**——后者会让人照着
+提示在错的地方再建一份 `.dk/`。目录存在但还没有索引（既无 `.dk/`、也无全局映射指向的 `.dk-idx`）时，才回 `status:"uninitialized"`（此时先跑发现/自愈，见 §2.2.1）。
 
 ---
 
@@ -443,7 +471,7 @@ dk/
   package/                   # DSH 插件（零依赖纯 JS，§9.3）
     package.json             # type:module；dsh.bundle.patch 指向 cordis.patch.yml
     cordis.patch.yml         # 插入插件条目（binary / root / prompt / callTimeoutMs）
-    index.js                 # 拉起 dk serve + 注册六个工具 + 一段系统提示词
+    index.js                 # 拉起 dk serve + 注册各工具 + 一段系统提示词
   scripts/                   # 发版用的小脚本（零依赖 node）
     version.mjs              # 三处版本号必须同号；--expect <tag> 给发版把关
     release-notes.mjs        # Release 正文 ⇐ SPEC §12 的那一行（按圈号切成条目）
@@ -473,14 +501,14 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 | 职责 | 做法 | 价值 |
 |---|---|---|
 | **内置拉起** | `apply()` 时 spawn `dk serve`，进程死了自动重启 | 用户不需要配 `.mcp.json`、不需要自己起进程 |
-| **原生工具名** | 把六个工具注册成 `dk_map` 而非 `mcp__xxx__dk_map` | 名字短、提示词干净 |
+| **原生工具名** | 把各工具注册成 `dk_map` 而非 `mcp__xxx__dk_map` | 名字短、提示词干净 |
 | **系统提示词** | 可开关（默认开），追加**条件式**提示：仓库有 `.dk/map.txt` 时用 `dk_map`/`dk_get` 找该读的文件、改某个文件前先 `dk_get` 看 R 与新鲜度，没有就别擅自建、先问用户；末尾再收两句跨库读法——要看的目录有 `.dk` 就用 `dk -C <目录> map <任务描述>` 只读查看，别切过去写卡；它回 `incomplete` 就加 `--allow-partial` 只读拿走结果，别去补卡；探测到绝对路径时，段末再点名一句「上面说的 dk 就是这个二进制」，**路径一律写正斜杠**（反斜杠那串粘进 Git Bash 会被当成转义，实测 exit 127，人只会以为路径错了而退回 PATH 上的旧 `dk`） | 唯一常驻的自动提醒；写成条件句是因为它出现在**任何**会话里（含非代码仓库），陈述句在那些场景是假话；跨库那句治的是「明明有索引却直接搜文件」与「切过去把卡写进别人仓库」，命令必须带 `<任务描述>`——不带只回目录树，模型跑一次拿不到卡片就会退回搜文件；`--allow-partial` 那句治的是「索引不全时被推去补别人的卡」；点名二进制治的是「照抄落到旧版本」——本机 PATH 上是 0.2.7，旧的 `next` 还在教「先 dk_sweep 补卡」，而命令成功退出，看不出问题 |
 
 **提示词靠依赖注入等就绪，不靠一次性探测。** `apply()` 可能跑在 `dsh-system-prompt` 之前，
 那一刻 `ctx.get('systemPrompt')` 是 `undefined`；照旧写法会静默跳过、此后永不重试，表现为
 「有时注入、有时整段提示词里没有」。所以这一段用 `ctx.inject(['systemPrompt'], childCtx => …)`
 惰性等：服务一到就注册，本插件卸载时随 fiber 拆掉；profile 里根本没有 `systemPrompt` 服务时
-只是少一句提示，六个工具照旧可用（这也是它不能写进静态 `inject: ['systemPrompt']` 的原因——
+只是少一句提示，各工具照旧可用（这也是它不能写进静态 `inject: ['systemPrompt']` 的原因——
 那是硬依赖，缺服务会让整个插件不加载）。
 
 **不注册任何钩子。** 它没有业务逻辑，只有转发。
@@ -631,7 +659,7 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 ### 第 1.8 层：M3 壳的实现级实测
 
 MCP 壳（`dk mcp`）冒烟：喂 `initialize` / `notifications/initialized` / `tools/list` / `tools/call` / `ping` 五帧，
-版本协商按客户端要求回 `2025-03-26`，通知帧不回包，`tools/list` 出六个工具。
+版本协商按客户端要求回 `2025-03-26`，通知帧不回包，`tools/list` 出各工具。
 
 DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH，按插件契约伪造
 `ctx.tools.register` / `ctx.effect` / `ctx.get('workingDirectory')` / `ctx.get('systemPrompt')`），
@@ -640,9 +668,9 @@ DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH�
 | 组 | 断言 |
 |---|---|
 | 元信息 | `name=dsh-dk`；`inject` 只要 `['tools']`；无 schemastery 时不抛错 |
-| 工具注册 | 六个工具按原生名注册；都有 `parameters` 与 `output.render`；写工具 `isConcurrencySafe` 为假、读工具为真 |
+| 工具注册 | 各工具按原生名注册；都有 `parameters` 与 `output.render`；写工具 `isConcurrencySafe` 为假、读工具为真 |
 | 提示词 | 只加一段、`order=11500`、文案里点名 `dk_map`/`dk_put`、把「找该读的文件」与「改某个文件前先 dk_get 看 R 与新鲜度」拆成两个时机、末尾带跨库读法（`dk -C <目录> map <任务描述>` 只读、不切过去写卡；不带任务描述只回目录树，故命令必须带）、**不含任何 harness 工具名**（正则扣掉 `dk_*` 后无 read/write/edit/ask_user）；点名**实跑的那个二进制**（PATH 上的 `dk` 可能是旧版本，照抄会拿到旧语义） |
-| 三处声明不许漂 | 六个工具的描述在插件（`SPECS`）与 `dk mcp`（`tool_specs`）两侧**逐字相同**（起一个真 `dk mcp` 收 `tools/list` 对拍；v0.3.3 实测曾差 38 字）；`dk_map` 描述与提示词里的跨库命令都带 `<任务描述>`；A5 覆盖**六条工具描述与 SKILL**，不只提示词 |
+| 三处声明不许漂 | 各工具的描述在插件（`SPECS`）与 `dk mcp`（`tool_specs`）两侧**逐字相同**（起一个真 `dk mcp` 收 `tools/list` 对拍；v0.3.3 实测曾差 38 字）；`dk_map` 描述与提示词里的跨库命令都带 `<任务描述>`；A5 覆盖**六条工具描述与 SKILL**，不只提示词 |
 | 第三层 SKILL | `skills/dk/SKILL.md` 的跨库命令与提示词同形（含 `<任务描述>`）、建库前先问人（不在别人的仓库里 `dk_init`） |
 | 库外路径 | `dir`/`paths` 的 `..` 与绝对路径**报错**（原来 `dir` 回 `count:0`、`paths` 回 `uncarded`，都是假话）；`dir:"."` 给整个仓库；`dk_get` 同样拒；`paths:"."` 与带行号（`SPEC.md:12`）也报错并各自指路（整库用 `dir`、行号留到读源码时）；未知参数 `root` 的报错给出路；没索引的目录 hint 讲清 `-C` 要指仓库根且不复读「执行 dk init」；**目录、拼错的文件名、不存在的 `dir` 同样是假话**——`get crates` 报「这是目录」、`get src/alhpa.rs` 报「磁盘上没有它」、`dir:"nope"` 报「只认库内已存在的目录」，都不再回 `uncarded` / `count:0` |
 | 只读链路 | `dk_check` 返回对象；`dk_map` **真出卡片**（`cards.length > 0`，原断言 `|| map.status` 恒真，连 `uninitialized` 都算通过）；`output.render` 的卡片行带指纹与 `F:`；`dk_get` 给出 `fresh` |
@@ -662,7 +690,7 @@ DSH 插件壳用 fake-ctx 跑真链路（`package/test/e2e.mjs`，不启动 DSH�
 | # | 发现 | 后果 | 处置 |
 |---|---|---|---|
 | S1 | 换 root 时旧进程的 `exit` 异步到达，共用一张 pending 表 | 切换后那次调用必失败（若是 `dk_put`，写已落盘但模型收到错误）＋每次切换泄漏一个 `dk serve`；实测 20 次交替 → 10 成功 10 失败 | 每次 spawn 自带一份 pending，`exit` 只收自己那批；实测 20/20 成功 |
-| S2 | 会话目录不一定是仓库根，`dk` 也不上溯 | `cd src/` 后六个工具全报 uninitialized，按提示 `dk init` 会建出第二份 `.dk/` | 壳侧上溯 `.dk/`（其次 `.git/`）；CLI 语义不变，写进 §3 |
+| S2 | 会话目录不一定是仓库根，`dk` 也不上溯 | `cd src/` 后各工具全报 uninitialized，按提示 `dk init` 会建出第二份 `.dk/` | 壳侧上溯 `.dk/`（其次 `.git/`）；CLI 语义不变，写进 §3 |
 | S3 | `cordis.patch.yml` 写死 `D:\…\dk.exe` | 换机器 100% `ENOENT` | `binary` 留空 = 先找 `target/{release,debug}` 再走 PATH |
 | G1 | `level:"tree"` 被接受、`limit:"3"` 静默忽略、`paths:"字符串"` 静默丢参 | 调用方以为自己问过了 | 参数类型不符即报错，`level` 只认三值 |
 | G2 | SPEC 的 `dk_map` 入参表漏了 `k` | 文档与实现不符 | 补进 §3 |
@@ -731,7 +759,7 @@ v0.3.0 交付后做了一轮独立复核（子代理拿已装的二进制实测�
 |---|---|---|
 | CLI 当着卡片的面说没有卡片 | `dk map 卡` 返回 8 张含该字的卡（`confidence: fallback`），末行却印「1 个词本仓一张卡都没有」——单字不是索引里的词元（`df=0` 的无空格词按设计被丢弃、不进 `absent`），而卡片正文确实有它 | `print_matched` 读 `confidence`：`fallback` 时改说「N 个词不是索引里的词元（单字、极短串都这样），下面几张是按字面字符兜底对上的」 |
 | 文案解释了不存在的判据 | 分母口径写成「虚词与过半卡片都有的词不算」，但 `tokenize.rs` 开头就写明没有停用词表；英文虚词（`how`/`do`/`the`）实测走的是 `absent`，不是 `weak` | 三处声明（`serve.rs` hint、`mcp.rs`、`package/index.js`）与 README 统一改成「本仓出现过、且不是过半卡片都有的词」，并在 SPEC §3 写明中文虚词靠 `df` 落进 `weak`、英文虚词靠「本仓没有」落进 `absent` |
-| `additionalProperties: false` 是句场面话 | `{"task":"分词","bogus":1}` 正常返回；`hints` 拼成 `hint` 被静默忽略，模型以为给了提示，检索里根本没有 | `serve.rs` 新增 `arg_keys()` 与 `reject_unknown_args()`：六个工具各列收哪些参数，未知参数名直接报错（e2e 加一条断言，32 → 33） |
+| `additionalProperties: false` 是句场面话 | `{"task":"分词","bogus":1}` 正常返回；`hints` 拼成 `hint` 被静默忽略，模型以为给了提示，检索里根本没有 | `serve.rs` 新增 `arg_keys()` 与 `reject_unknown_args()`：各工具各列收哪些参数，未知参数名直接报错（e2e 加一条断言，32 → 33） |
 | 外语探针的结论写反了 | SPEC 原先写「德/法/土/俄/阿/希/印地/日/韩/泰/高棉的 `absent_n` 也归 0」——只有无空格文字才是 0，带空格文字 5–13 全在 | 按实测重写两条（见上表后两行），并点明豁免只对无空格文字成立 |
 | `--level l0` 丢掉 hint | 服务端 l0 是带 `hint` 的，CLI 的 `dirs` 分支 `return` 早于打印，只剩一张无从核对的目录清单 | `print_map` 的 `dirs` 分支补 `hint` 打印（`--level l0` 与 `dirs` 两种都印） |
 | `surface` 档 hit 必然为空的场景没说 | `dk map 'crates src rs'`：`confidence: surface`（三个词都在本仓）但 `of=0`、`hit=[]`，hint 却说「hit 是首张卡踩中的」，读起来像 bug | `serve.rs` 的 `surface` 档拆成两支：`span.strong` 为空时明说「查询词在本仓都有、但过半卡片都有（没有判别力）：hit 为空是正常的」 |

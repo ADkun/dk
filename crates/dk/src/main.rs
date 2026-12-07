@@ -21,6 +21,9 @@ struct Cli {
     /// 仓库根目录
     #[arg(short = 'C', long, global = true, default_value = ".")]
     root: PathBuf,
+    /// 显式指定存储目录（覆盖全局映射；可为仓库内相对或绝对）
+    #[arg(long, global = true)]
+    store_dir: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -79,12 +82,32 @@ enum Cmd {
     Mcp,
     /// 统计卡片体量与 token 估算
     Tokens,
+    /// 全局映射管理（零足迹重定位）：add <root> <subdir> / list / rm <root>（store 目录名由工具追加）
+    Store {
+        #[command(subcommand)]
+        cmd: StoreCmd,
+    },
     /// 打印或设置 .dk/config.json 的 limits（6 键）：无参看写法与本仓生效值，KEY=VALUE 直接落盘
     Config {
         /// 要写入的阈值，形如 a=450 total=1000；合法键 f/a/s/r_items/total/sweep_batch
         #[arg(value_name = "KEY=VALUE")]
         set: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum StoreCmd {
+    /// 登记/覆盖：仓库根 + 仓库内相对『子目录』（工具自动追加 /.dk-idx，用户不必写）
+    Add {
+        /// 仓库根绝对路径
+        root: PathBuf,
+        /// 仓库内相对的父目录（你管辖的模块目录），如 libOpenGaussbk
+        subdir: String,
+    },
+    /// 列出映射（含子目录与最终 store 路径）
+    List,
+    /// 删除某仓库的映射
+    Rm { root: PathBuf },
 }
 
 fn main() {
@@ -96,14 +119,31 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let mut store = Store::open(&cli.root)?;
+    let mut store = Store::open_opts(&cli.root, cli.store_dir.as_deref())?;
     match cli.cmd {
+        Cmd::Store { cmd } => {
+            let out = match cmd {
+                StoreCmd::Add { root, subdir } => {
+                    dk_core::global::cmd_add(store.cfg_path(), &root, &subdir)?
+                }
+                StoreCmd::List => dk_core::global::cmd_list(store.cfg_path())?,
+                StoreCmd::Rm { root } => dk_core::global::cmd_rm(store.cfg_path(), &root)?,
+            };
+            println!("{out}");
+            Ok(())
+        }
         Cmd::Init { no_agents } => {
-            let v = serve::handle(&store, "dk_init", &json!({ "agents": !no_agents }))?;
+            // 只在 --no-agents 时显式传 false；否则交给 serve 按模式取默认
+            // （relocated 默认不写根 AGENTS.md，默认仓库仍写）。
+            let args = if no_agents { json!({ "agents": false }) } else { json!({}) };
+            let v = serve::handle(&store, "dk_init", &args)?;
             println!("{}", serde_json::to_string_pretty(&v)?);
             Ok(())
         }
         Cmd::Sweep { limit } => {
+            if !ensure_ready(&mut store)? {
+                return Ok(());
+            }
             // 没有 .dk 时「还差 0 个」是假绿：同一目录下 dk_map 会说「这里没有索引」，
             // 两个壳对同一个事实给两套答案，其中一套会让人以为检查过了（审查 P1-2）。
             serve::require_repo(&store)?;
@@ -132,6 +172,9 @@ fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Check { json: as_json, fix } => {
+            if !ensure_ready(&mut store)? {
+                return Ok(());
+            }
             serve::require_repo(&store)?;
             // --fix 的写锁罩住「修复 + 随后的体检」整段：只在 repair 内持有、之后无锁跑
             // check::run，两步之间被别人的写入插进来，刚报的结论就不是这个仓库的现状了。
@@ -212,6 +255,9 @@ fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Get { paths } => {
+            if !ensure_ready(&mut store)? {
+                return Ok(());
+            }
             let v = serve::handle(&store, "dk_get", &json!({ "paths": paths }))?;
             println!("{}", serde_json::to_string_pretty(&v)?);
             Ok(())
@@ -221,6 +267,9 @@ fn run() -> Result<()> {
             drop_bad,
             dry_run,
         } => {
+            if !ensure_ready(&mut store)? {
+                return Ok(());
+            }
             let raw = match file {
                 Some(p) => {
                     std::fs::read_to_string(&p).with_context(|| format!("读 {}", p.display()))?
@@ -256,6 +305,9 @@ fn run() -> Result<()> {
             allow_partial,
             level,
         } => {
+            if !ensure_ready(&mut store)? {
+                return Ok(());
+            }
             let text = task.join(" ");
             // 只转发人真给过的参数：clap 的默认值一旦无条件塞进 args，「无参给目录树」
             // 就会被 serve 的互斥守卫当成「没有 task 却给了 level」当场打死（审查 F1）。
@@ -276,6 +328,19 @@ fn run() -> Result<()> {
         Cmd::Serve => serve_loop(&mut store),
         Cmd::Mcp => dk_core::mcp::run(&mut store),
         Cmd::Tokens => tokens(&store),
+    }
+}
+
+/// map/get/put/sweep/check 前：未初始化则尝试发现/自愈；绑上则 reroute 后继续（等价重试一次），
+/// 需上报则打印结构化事件并停止（返回 false）。
+fn ensure_ready(store: &mut Store) -> Result<bool> {
+    store.reroute()?;
+    match serve::ensure_ready(store)? {
+        Some(v) => {
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            Ok(false)
+        }
+        None => Ok(true),
     }
 }
 
@@ -461,8 +526,28 @@ fn serve_loop(store: &mut Store) -> Result<()> {
             .unwrap_or("")
             .to_string();
         let args = req.get("args").cloned().unwrap_or(json!({}));
-        // 每个请求重读 `.dk/config.json`：serve 长驻，不能让阈值停留在进程启动那一刻。
-        store.reload_config();
+        // 每请求重解 dir（长驻进程据此感知映射变更），并对非 init 工具做发现/自愈——效果==CLI、不重启。
+        if let Err(e) = store.reroute() {
+            writeln!(out, "{}", json!({"id": id, "ok": false, "error": format!("{e:#}")}))?;
+            out.flush()?;
+            continue;
+        }
+        let tool_bare = tool.strip_prefix("dk_").unwrap_or(&tool).to_string();
+        if tool_bare != "init" && tool_bare != "store" {
+            match serve::ensure_ready(store) {
+                Ok(None) => {}
+                Ok(Some(v)) => {
+                    writeln!(out, "{}", json!({"id": id, "ok": true, "result": v}))?;
+                    out.flush()?;
+                    continue;
+                }
+                Err(e) => {
+                    writeln!(out, "{}", json!({"id": id, "ok": false, "error": format!("{e:#}")}))?;
+                    out.flush()?;
+                    continue;
+                }
+            }
+        }
         let resp = match serve::handle(store, &tool, &args) {
             Ok(v) => json!({"id": id, "ok": true, "result": v}),
             Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),

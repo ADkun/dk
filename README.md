@@ -38,7 +38,7 @@
 
 dk 不代替 agent 读源码，只回答一个问题：**该读哪些文件，为什么。**
 
-一个仓库一份纯文本索引 `.dk/map.txt`，一行一个文件，每行写清四件事 —— **F 职责、R 关系、A 契约、S 约束**。
+一个仓库一份纯文本索引 `<root>/.dk/map.txt`（零足迹重定位模式下为 `<你管辖的子目录>/.dk-idx/map.txt`，仍索引整仓），一行一个文件，每行写清四件事 —— **F 职责、R 关系、A 契约、S 约束**。
 
 工作循环只有三步：
 
@@ -117,9 +117,19 @@ Windows 路径写 `/` 或 JSON 里转义后的双反斜杠，别用单个裸反�
 无论哪种装法，两个默认值让换机器也能跑：
 
 - `binary` 留空 —— 依次找本仓库的 `target/{release,debug}/dk`、npm 安装的 `vendor/dk`，再走 `PATH`。
-- `root` 留空 —— 从会话目录向上找 `.dk/`（其次 `.git/`），`cd` 进子目录也不会分裂索引。
+- `root` 留空 —— 先按全局映射（`~/.dk`）做仓库根最长前缀匹配，再向上找 `.git`；`cd` 进子目录也不会分裂索引。
 
 全部配置项见 [package/README.md](package/README.md)。
+
+**零足迹重定位（可选）**：若想把索引存进仓库内某个你管辖的子目录并提交进 git（随分支走、仓库根零 dk 产物），用：
+```bash
+dk store add <仓库根> libOpenGaussbk          # 登记映射：只给子目录，.dk-idx 由工具自动追加（存 ~/.dk/config.json）
+dk init                                        # 在 .dk-idx 下建索引；默认不写根 AGENTS.md
+dk store list                                  # 查看映射
+```
+整份 `.dk-idx/`（map.txt/config.json/.dkignore/root.ref）提交进 git；只 `.dk-idx/.gitignore` 忽略 `lock` 与 `*.tmp`。存储目录每请求按映射重解，换机/挪动/改名会按 `.dk-idx/root.ref` 自愈（详见 SPEC §2.2.1）。
+
+在 DSH 里无需 shell，直接用工具 `dk_store`（`op=add|list|rm`，`dir=<子目录>`），与 CLI `dk store` 同一 core 实现。
 
 再放一份技能副本，DSH 里的 `/dk` 才会生效：把 `skills/dk/SKILL.md` 复制到 `~/.dsh/skills/dk/SKILL.md`。必须是**复制，不是链接**；改了仓库那份要重新同步，否则线上会静默落后。
 

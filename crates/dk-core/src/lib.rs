@@ -5,6 +5,8 @@
 pub mod agents;
 pub mod card;
 pub mod check;
+pub mod discovery;
+pub mod global;
 pub mod ignore_rules;
 pub mod managed;
 pub mod mcp;

@@ -26,21 +26,26 @@ pub fn run(store: &mut Store) -> Result<()> {
         if line.is_empty() {
             continue;
         }
-        // 每个请求重读 `.dk/config.json`：与每次新进程的 CLI 行为一致（阈值不跨请求缓存）。
-        store.reload_config();
-        let resp = match serde_json::from_str::<Value>(line) {
-            // 批量帧：MCP 不用 batch，但老客户端会发。静默丢弃会让它永久挂住（审查 G4）。
-            Ok(req) if req.is_array() => Some(json!({
-                "jsonrpc": "2.0",
-                "id": Value::Null,
+        let req: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                writeln!(out, "{}", json!({
+                    "jsonrpc": "2.0", "id": Value::Null,
+                    "error": {"code": -32700, "message": format!("请求不是合法 JSON：{e}")},
+                }))?;
+                out.flush()?;
+                continue;
+            }
+        };
+        // 每请求重解 dir（长驻进程据此感知映射变更）；解析失败保留上次 dir。
+        let _ = store.reroute();
+        let resp = if req.is_array() {
+            Some(json!({
+                "jsonrpc": "2.0", "id": Value::Null,
                 "error": {"code": -32600, "message": "不支持批量帧（batch）：一行一个请求对象"},
-            })),
-            Ok(req) => answer(store, &req),
-            Err(e) => Some(json!({
-                "jsonrpc": "2.0",
-                "id": Value::Null,
-                "error": {"code": -32700, "message": format!("请求不是合法 JSON：{e}")},
-            })),
+            }))
+        } else {
+            handle_request(store, &req)
         };
         if let Some(resp) = resp {
             writeln!(out, "{resp}")?;
@@ -48,6 +53,34 @@ pub fn run(store: &mut Store) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// tools/call 且非 init 时先做发现/自愈；其余原样交给 answer（效果==CLI）。
+fn handle_request(store: &mut Store, req: &Value) -> Option<Value> {
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    if method == "tools/call" {
+        let name = req
+            .get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let bare = name.strip_prefix("dk_").unwrap_or(name);
+        // store 是「建索引之前」的动作（登记映射），不能被「未初始化→自愈」拦截；init 同理。
+        if bare != "init" && bare != "store" {
+            let id = req.get("id").cloned().unwrap_or(Value::Null);
+            match serve::ensure_ready(store) {
+                Ok(None) => {}
+                Ok(Some(v)) => {
+                    let content = json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}]});
+                    return Some(json!({"jsonrpc": "2.0", "id": id, "result": content}));
+                }
+                Err(e) => {
+                    return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("{e:#}")}}));
+                }
+            }
+        }
+    }
+    answer(store, req)
 }
 
 /// 一请求一响应。返回 None = 通知，按 JSON-RPC 2.0 不回包。
@@ -209,6 +242,19 @@ fn tool_specs() -> Value {
             "name": "dk_check",
             "description": "全量体检：受管文件数、有卡数、覆盖率、过期、失联、未建卡、坏关系、坏行、重复卡；软门告警（超建议长度，只提示不阻断）、可修复坏行、AGENTS.md 受管块现状单列。",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        },
+        {
+            "name": "dk_store",
+            "description": "管理本仓库『零足迹』存储目录映射（<子目录>/.dk-idx）：op=add 时只给 dir=<你管辖的子目录>（工具自动追加 .dk-idx，无需手写）；op=list 列出；op=rm 删除本仓库映射。与 CLI 的 dk store add|list|rm 同一实现，DSH 内无需 shell。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["add", "list", "rm"], "description": "操作：add / list / rm"},
+                    "dir": {"type": "string", "description": "仓库内相对子目录（父目录）；add 时必填，工具自动追加 /.dk-idx"}
+                },
+                "required": ["op"],
+                "additionalProperties": false
+            }
         }
     ])
 }

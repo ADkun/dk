@@ -64,7 +64,7 @@ fn shape_error(rel: &str) -> Option<String> {
 }
 
 /// 一条路径能不能建卡。这是 put 唯一的入口判定。
-pub fn verify(root: &Path, rules: &Rules, raw: &str) -> Verdict {
+pub fn verify(root: &Path, rules: &Rules, raw: &str, store_dir_rel: Option<&str>) -> Verdict {
     let rel = normalize(raw);
     if let Some(why) = shape_error(&rel) {
         return Verdict::Rejected(why);
@@ -94,6 +94,12 @@ pub fn verify(root: &Path, rules: &Rules, raw: &str) -> Verdict {
         .unwrap_or_default();
     if real.is_empty() {
         return Verdict::Rejected("取不到仓库相对路径".into());
+    }
+    // 落在 dk 存储目录（如 libOpenGaussbk/.dk-idx）内的一律不是被治理对象。
+    if let Some(sr) = store_dir_rel {
+        if !sr.is_empty() && (real == sr || real.starts_with(&format!("{sr}/"))) {
+            return Verdict::Rejected("落在 dk 存储目录（.dk-idx）内，不是被治理对象".into());
+        }
     }
     // 正名之后可能又冒出新问题（真实文件名含 @ 之类），再查一次形态。
     if let Some(why) = shape_error(&real) {
@@ -166,7 +172,7 @@ mod tests {
     #[test]
     fn rejects_shapes() {
         let root = tmp("managed_shape");
-        let rules = Rules::load(&root).unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
         for bad in [
             "",
             "../x.rs",
@@ -176,7 +182,7 @@ mod tests {
             "src/a:b.rs",
         ] {
             assert!(
-                matches!(verify(&root, &rules, bad), Verdict::Rejected(_)),
+                matches!(verify(&root, &rules, bad, None), Verdict::Rejected(_)),
                 "{bad} 应当被拒"
             );
             let _ = fs::write(root.join("src/a.rs"), "fn a(){}");
@@ -188,9 +194,9 @@ mod tests {
     fn accepts_existing_file() {
         let root = tmp("managed_ok");
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
-        let rules = Rules::load(&root).unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
         assert!(matches!(
-            verify(&root, &rules, "src/a.rs"),
+            verify(&root, &rules, "src/a.rs", None),
             Verdict::Managed { .. }
         ));
         assert!(!exists_in_repo(&root, "src/none.rs"));
@@ -203,14 +209,38 @@ mod tests {
         fs::write(root.join("big.rs"), vec![b'x'; (MAX_BYTES + 1) as usize]).unwrap();
         fs::write(root.join("gen.rs"), "fn g(){}").unwrap();
         fs::write(root.join(".dkignore"), "gen.rs\n").unwrap();
-        let rules = Rules::load(&root).unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
         assert!(matches!(
-            verify(&root, &rules, "big.rs"),
+            verify(&root, &rules, "big.rs", None),
             Verdict::Rejected(_)
         ));
         assert!(matches!(
-            verify(&root, &rules, "gen.rs"),
+            verify(&root, &rules, "gen.rs", None),
             Verdict::Rejected(_)
         ));
     }
 }
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+    use std::fs;
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    // T6: managed::verify 拒收落在 store dir 内的路径
+    #[test]
+    fn verify_rejects_store_dir() {
+        let root = tmp("mv_store");
+        fs::create_dir_all(root.join("mod/.dk-idx")).unwrap();
+        fs::write(root.join("mod/.dk-idx/map.txt"), "x\n").unwrap();
+        fs::write(root.join("src/a.rs"), "x\n").unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
+        assert!(matches!(verify(&root, &rules, "mod/.dk-idx/map.txt", Some("mod/.dk-idx")), Verdict::Rejected(_)));
+        assert!(matches!(verify(&root, &rules, "src/a.rs", Some("mod/.dk-idx")), Verdict::Managed { .. }));
+    }
+}
+

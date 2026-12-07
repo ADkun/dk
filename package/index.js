@@ -1,14 +1,14 @@
 /**
  * dsh-dk — 把 dk 仓库索引接进 DSH（SPEC §9.3）。
  *
- * 只做三件事：内置拉起 dk serve、把六个工具注册成原生名、追加一段系统提示词。
+ * 只做三件事：内置拉起 dk serve、把七个工具注册成原生名、追加一段系统提示词。
  * 不注册任何钩子，没有业务逻辑，只有转发——所有行为都来自 dk serve 的 NDJSON。
  *
  * 零 @deepseek-ai 运行时依赖：Config 的 schemastery 描述符按需探测，解析不到只是
  * 没有设置页表单，绝不拖垮插件本身（与 dsh-git-bash 同一套写法）。
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -96,12 +96,12 @@ function sendJson(res, status, payload) {
 
 /** 唯一常驻的自动提醒。只描述动作，不出现任何 harness 工具名（SPEC 公理 A5）。 */
 const GUIDANCE =
-  '若这个仓库有 .dk/map.txt（dk 仓库索引：一行一文件，写职责 / 关系 / 契约 / 约束），'
+  '若这个仓库有 dk 索引（.dk-idx/map.txt；老仓可能是 .dk/map.txt：一行一文件，写职责 / 关系 / 契约 / 约束），'
   + '找该读的文件用 dk_map（给任务描述）或 dk_get（给路径），别搜完才动手；'
   + '改某个文件前先 dk_get 看 R（连带要看的文件）与新鲜度，卡 stale 就先重读源码再改；'
   + '改完用 dk_put 把改过的文件写回（F、R 必写，A、S 没有就省）；'
   + '没有索引时不要擅自建，先问用户。'
-  + '要看本仓库之外的代码：那个目录有 .dk 就用 dk -C <目录> map <任务描述> 只读查看，不要切过去写卡；没有就照常搜。'
+  + '要看本仓库之外的代码：那个目录有 dk 索引（.dk-idx 或 .dk）就用 dk -C <目录> map <任务描述> 只读查看，不要切过去写卡；没有就照常搜。'
   + '它回的状态是 incomplete 而不是卡片时：加 --allow-partial 只读拿走结果，别去补卡——补卡是那个仓库的人的事。'
 
 /**
@@ -175,24 +175,58 @@ function resolveConfig(config) {
 
 // --- 仓库根与可执行文件 -------------------------------------------------------
 
+/** 与 Rust global::norm_key_str 一致：去 \\?\ 前缀、反斜杠归正斜杠、盘符小写、去尾斜杠。 */
+function normKey(p) {
+  let s = String(p).replace(/\\/g, '/')
+  if (s.startsWith('//?/')) s = s.slice(4)
+  if (/^[A-Za-z]:/.test(s)) s = s[0].toLowerCase() + s.slice(1)
+  while (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1)
+  return s
+}
+
+/** 全局映射配置文件路径：$DK_CONFIG_DIR 优先，其次 用户目录/.dk/config.json。 */
+function globalConfigPath() {
+  const envDir = process.env.DK_CONFIG_DIR
+  if (envDir && envDir.trim()) return join(envDir, 'config.json')
+  let home = ''
+  try { home = homedir() } catch { home = '' }
+  if (!home) home = process.env.USERPROFILE || process.env.HOME || ''
+  return join(home, '.dk', 'config.json')
+}
+
+/** 读出所有映射键（已 normKey）；读不到/坏配置一律返回 []（插件不因配置崩）。 */
+function readMappingKeys() {
+  try {
+    const o = JSON.parse(readFileSync(globalConfigPath(), 'utf8'))
+    const m = o && o.mappings
+    return m && typeof m === 'object' ? Object.keys(m).map(normKey) : []
+  } catch { return [] }
+}
+
 /**
- * 会话目录不一定是仓库根：人 cd 进 src/ 干活是平常事。dk 自己不上溯（CLI 里 -C 是
- * 什么就是什么），所以「会话目录 → 仓库根」这一步归插件管：向上找 .dk/，其次 .git/，
- * 都没有就用原目录（此时 dk 回 uninitialized，人再决定要不要 init）。
+ * 会话目录 → 仓库根。顺序：全局映射最长前缀 → .git 上溯 → 会话目录本身。
+ * 不再把字面 .dk 当根标记；也不把含 .dk-idx 的目录当根（.dk-idx 在子目录，是 store 不是 root）。
  */
-function repoRoot(start) {
+export function repoRoot(start) {
   let dir = ''
-  try { dir = resolve(start) } catch { return start }
+  try { dir = realpathSync(start) } catch { try { dir = resolve(start) } catch { return start } }
+  // 1) 全局映射：dir 落在某个映射根之下 -> 取最长前缀
+  const key = normKey(dir)
+  let best = ''
+  for (const k of readMappingKeys()) {
+    if ((key === k || key.startsWith(k + '/')) && k.length > best.length) best = k
+  }
+  if (best) return best
+  // 2) .git 上溯
   let probe = dir
-  let git = ''
   for (;;) {
-    if (existsSync(join(probe, '.dk'))) return probe
-    if (!git && existsSync(join(probe, '.git'))) git = probe
+    if (existsSync(join(probe, '.git'))) return probe
     const up = dirname(probe)
     if (up === probe) break
     probe = up
   }
-  return git || dir
+  // 3) 会话目录本身
+  return dir
 }
 
 /**
@@ -461,6 +495,21 @@ const SPECS = [
     concurrency: true,
     description: '全量体检：受管文件数、有卡数、覆盖率、过期、失联、未建卡、坏关系、坏行、重复卡；软门告警（超建议长度，只提示不阻断）、可修复坏行、AGENTS.md 受管块现状单列。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'dk_store',
+    concurrency: false,
+    description: '管理本仓库『零足迹』存储目录映射（<子目录>/.dk-idx）：op=add 时只给 dir=<你管辖的子目录>'
+      + '（工具自动追加 .dk-idx，无需手写）；op=list 列出；op=rm 删除本仓库映射。与 CLI 的 dk store add|list|rm 同一实现，DSH 内无需 shell。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['op'],
+      properties: {
+        op: { type: 'string', enum: ['add', 'list', 'rm'], description: '操作：add / list / rm' },
+        dir: { type: 'string', description: '仓库内相对子目录（父目录）；add 时必填，工具自动追加 /.dk-idx' },
+      },
+    },
   },
 ]
 

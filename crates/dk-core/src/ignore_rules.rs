@@ -48,10 +48,12 @@ pub struct Rules {
 }
 
 impl Rules {
-    pub fn load(root: &Path) -> Result<Self> {
+    /// `root` 是匹配基准（语义：模式相对仓库根）；`ignore_file` 是 .dkignore 实际路径
+    /// （重定位模式下在 dir/.dkignore）。两者分离：文件位置可变，匹配基准恒为 root。
+    pub fn load(root: &Path, ignore_file: &Path) -> Result<Self> {
         let mut b = GitignoreBuilder::new(root);
         let mut bad = Vec::new();
-        let f = root.join(".dkignore");
+        let f = ignore_file.to_path_buf();
         if f.exists() {
             if let Some(e) = b.add(&f) {
                 bad.push(e.to_string());
@@ -105,7 +107,7 @@ mod tests {
             "docs/theory/**\n*.min.js\n/scratch.txt\n",
         )
         .unwrap();
-        let r = Rules::load(&root).unwrap();
+        let r = Rules::load(&root, &root.join(".dkignore")).unwrap();
         assert!(r.is_ignored("docs/theory/a/b.md", false));
         assert!(r.is_ignored("web/app.min.js", false));
         assert!(r.is_ignored("scratch.txt", false));
@@ -120,3 +122,28 @@ mod tests {
         assert!(!is_binary_ext("a/b/logo.svg"));
     }
 }
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+    use std::fs;
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    // T4: .dkignore 从 dir 读，但匹配基准恒为仓库根
+    #[test]
+    fn load_from_dir_but_base_is_root() {
+        let root = tmp("ir_dirbase");
+        let dir = root.join("mod/.dk-idx");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(root.join("src/a.rs"), "x\n").unwrap();
+        fs::write(dir.join(".dkignore"), "src/a.rs\n").unwrap();
+        let r = Rules::load(&root, &dir.join(".dkignore")).unwrap();
+        assert!(r.is_ignored("src/a.rs", false), "相对仓库根应命中");
+        assert!(!r.is_ignored("mod/.dk-idx/src/a.rs", false), "按 dir 相对则不该命中");
+    }
+}
+

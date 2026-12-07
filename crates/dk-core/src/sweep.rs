@@ -22,7 +22,7 @@ pub struct Walk {
 }
 
 /// 受管文件清单（仓库相对路径，正斜杠，字典序）。
-pub fn walk(root: &Path, rules: &Rules) -> Result<Walk> {
+pub fn walk(root: &Path, rules: &Rules, exclude: Option<&str>) -> Result<Walk> {
     let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut out = Vec::new();
     let mut stack = vec![String::new()];
@@ -50,7 +50,10 @@ pub fn walk(root: &Path, rules: &Rules) -> Result<Walk> {
                 continue;
             }
             if ft.is_dir() {
-                if is_builtin_dir(&name) || rules.is_ignored(&rel, true) {
+                let excluded = exclude.map_or(false, |e| {
+                    !e.is_empty() && (rel == e || rel.starts_with(&format!("{e}/")))
+                });
+                if is_builtin_dir(&name) || rules.is_ignored(&rel, true) || excluded {
                     continue;
                 }
                 // 目录联接（junction）不是 symlink，file_type 看不出来。进去之前确认它没跑到仓库外。
@@ -107,8 +110,9 @@ pub struct SweepBatch {
 
 /// 未建卡文件的前 `limit` 个（字典序稳定，重跑即续跑）。
 pub fn sweep(store: &Store, limit: usize) -> Result<SweepBatch> {
-    let rules = Rules::load(store.root())?;
-    let all = walk(store.root(), &rules)?.files;
+    let rules = Rules::load(store.root(), &store.ignore_path())?;
+    let exclude = if store.is_relocated() { store.dir_rel() } else { None };
+    let all = walk(store.root(), &rules, exclude)?.files;
     let (cards, _) = store.load()?;
     let carded: BTreeSet<String> = cards.into_iter().map(|c| c.path).collect();
     let total = all.len();
@@ -219,8 +223,8 @@ mod tests {
         fs::write(root.join("node_modules/x/i.js"), "x").unwrap();
         fs::write(root.join("docs.md"), "# d").unwrap();
         fs::write(root.join(".dkignore"), "docs.md\n").unwrap();
-        let rules = Rules::load(&root).unwrap();
-        let w = walk(&root, &rules).unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
+        let w = walk(&root, &rules, None).unwrap();
         // docs.md 被 .dkignore 排除；.dkignore 自身也不受管；node_modules 内置排除。
         assert_eq!(w.files, vec!["src/a.rs".to_string()]);
     }
@@ -230,10 +234,10 @@ mod tests {
         let root = tmp("sweep_bad_ignore");
         fs::write(root.join("src/a.rs"), "fn a(){}").unwrap();
         fs::write(root.join(".dkignore"), "a**b\nsrc/a.rs\n").unwrap();
-        let rules = Rules::load(&root).unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
         // 坏模式不致命：同一个文件里的好模式照常生效，仓库照常可枚举。
         assert!(rules.bad_patterns().len() <= 1);
-        assert!(walk(&root, &rules).unwrap().files.is_empty());
+        assert!(walk(&root, &rules, None).unwrap().files.is_empty());
     }
 
     #[test]
@@ -254,3 +258,28 @@ mod tests {
         assert!(min.flags.contains(&"minified".to_string()));
     }
 }
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+    use std::fs;
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(p.join("src")).unwrap();
+        p
+    }
+    // T5: walk 按 exclude 跳过 .dk-idx
+    #[test]
+    fn walk_skips_dkidx_by_exclude() {
+        let root = tmp("sw_excl");
+        fs::create_dir_all(root.join("mod/.dk-idx")).unwrap();
+        fs::write(root.join("mod/.dk-idx/map.txt"), "x\n").unwrap();
+        fs::write(root.join("mod/.dk-idx/root.ref"), "../..\n").unwrap();
+        fs::write(root.join("src/a.rs"), "x\n").unwrap();
+        let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
+        let w = walk(&root, &rules, Some("mod/.dk-idx")).unwrap();
+        assert_eq!(w.files, vec!["src/a.rs".to_string()]);
+    }
+}
+
