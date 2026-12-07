@@ -20,11 +20,6 @@ const SPREAD: usize = 5;
 /// `matched.absent` 最多列几个词：够换词就够，长查询不该刷屏；总数另给 `absent_n`。
 const ABSENT_LIST_MAX: usize = 8;
 
-/// 「这个目录里没有索引」的唯一一句话。四处（map / get / sweep / check）与 CLI 的
-/// sweep / check 共用它：原来只有 serve 侧有这句话，CLI 在同一个目录回「一致」——同一个
-/// 事实两套答案，其中一套是假绿（审查 P1-2）。
-pub const NO_INDEX_HINT: &str = "此目录里没有 dk 索引（dk 不上溯：-C 要指向仓库根，指到子目录也会落到这里）。要在这里建索引先问这个仓库的人；只是要看别的仓库的源码，就只读，别建";
-
 /// CLI 的 sweep / check 与 serve 侧共用这段前置判断：目录不存在 ≠ 没有索引。同一个事实
 /// 两套答案会把人引到错误的下一步（审查 P2-3：map 说「工作目录不存在」，check 说「先问这个
 /// 仓库的人」）。
@@ -39,10 +34,7 @@ pub fn ensure_ready(store: &mut Store) -> Result<Option<Value>> {
             store.reroute()?;
             Ok(None)
         }
-        crate::discovery::Outcome::Report(v) if v["event"] != "dk.no_index" => Ok(Some(v)),
-        // 0 候选：默认仓库行为不变——不把发现层的诊断劫持成工具答案，
-        // 放行后由 handle 回既有的 status:uninitialized / NO_INDEX_HINT（§3）。
-        crate::discovery::Outcome::Report(_) => Ok(None),
+        crate::discovery::Outcome::Report(v) => Ok(Some(v)),
     }
 }
 
@@ -52,9 +44,6 @@ pub fn require_repo(store: &Store) -> Result<()> {
             "工作目录不存在：{}（-C / root 要指向真实存在的目录）",
             store.root().display()
         );
-    }
-    if !store.is_initialized() {
-        bail!("{}", NO_INDEX_HINT);
     }
     Ok(())
 }
@@ -306,9 +295,6 @@ fn init(store: &Store, args: &Value) -> Result<Value> {
 }
 
 fn map(store: &Store, args: &Value) -> Result<Value> {
-    if !store.is_initialized() {
-        return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
-    }
     let (cards, _) = store.load()?;
     let level = opt_str(args, "level")?
         .unwrap_or_else(|| "l2".to_string())
@@ -671,9 +657,6 @@ fn freshness(store: &Store, c: &Card) -> &'static str {
 }
 
 fn get(store: &Store, args: &Value) -> Result<Value> {
-    if !store.is_initialized() {
-        return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
-    }
     let want = arg_strs(args, "paths")?;
     if want.is_empty() {
         bail!("需要 paths：仓库相对路径的字符串数组，例如 [\"src/store.rs\"]");
@@ -799,9 +782,6 @@ fn store_tool(store: &Store, args: &Value) -> Result<Value> {
 }
 
 fn sweep_tool(store: &Store, args: &Value) -> Result<Value> {
-    if !store.is_initialized() {
-        return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
-    }
     let limit = arg_usize(args, "limit", store.limits().sweep_batch)?;
     let b = sweep::sweep(store, limit)?;
     Ok(json!({
@@ -815,9 +795,6 @@ fn sweep_tool(store: &Store, args: &Value) -> Result<Value> {
 }
 
 fn check_tool(store: &Store) -> Result<Value> {
-    if !store.is_initialized() {
-        return Ok(json!({"status": "uninitialized", "hint": NO_INDEX_HINT}));
-    }
     let r = check::run(store)?;
     Ok(json!({
         "managed": r.managed,

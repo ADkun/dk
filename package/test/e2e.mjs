@@ -239,21 +239,29 @@ ok('裸 dk map 出目录树（clap 默认值不许转发成"给了 level"）',
 const noTaskLevel = cli(['map', '-C', SELF, '--level', 'l0'])
 ok('没有 task 却给 --level l0 → 报错，不静默忽略', /只属于任务检索/.test(noTaskLevel.err), noTaskLevel.err.trim().slice(0, 80))
 ok('空 paths → 报错（成功但空等于没问）', /paths 不能为空/.test(await errOf({ paths: [] })))
-// 没索引的目录最容易被照着 hint 在错的地方建出第二份 .dk/：hint 必须讲清 -C 指哪儿，
-// 并且不许直接叫人 dk init（要不要建由那个仓库的人决定）。
+// 没索引的目录：实现统一回 dk.no_index 事件（发现/自愈的 0 候选分流）。断言写全字段
+// （event/root/resolved_dir/candidates/next.command/ask_user/note），不能只对 event 名。
+const noIdxEvent = (s) =>
+  /"event":\s*"dk\.no_index"/.test(s) &&
+  /"root":\s*"[^"]+"/.test(s) &&
+  /"resolved_dir":\s*"[^"]+"/.test(s) &&
+  /"candidates":\s*0/.test(s) &&
+  /"next":\s*\{/.test(s) &&
+  /"command":\s*"[^"]+"/.test(s) &&
+  /"ask_user":\s*true/.test(s) &&
+  /"note":\s*"[^"]+"/.test(s) &&
+  /先问用户/.test(s)
 const sub = cli(['map', '-C', join(SELF, 'crates')])
-ok('没索引的目录：hint 讲清 -C 要指仓库根，不复读「执行 dk init」',
-  /-C 要指向仓库根/.test(sub.out) && !/执行 dk init/.test(sub.out),
-  (sub.out.match(/"hint": "[^"]{0,40}/) || [sub.err.trim().slice(0, 60)])[0])
+ok('没索引的目录：map 回 dk.no_index 全字段', noIdxEvent(sub.out), sub.out.trim().slice(0, 100))
 
-// 同一个事实不能两个壳两套答案：dk_map 会说「这里没有索引」，而 dk check / dk sweep
-// 原来在同一个目录回「受管 0 文件 / 覆盖率 100% | 一致」——最坏的一种假绿。
+// 同一个事实不能两个壳两套答案：map/get/sweep/check 在同一个无索引目录必须回同一个事件，
+// 而不是 check 回「覆盖率 100% | 一致」、sweep 回「还差 0」（最坏的一种假绿）。
 const noIdxGet = cli(['get', '-C', join(SELF, 'crates'), 'SPEC.md'])
 const noIdxSweep = cli(['sweep', '-C', join(SELF, 'crates')])
 const noIdxCheck = cli(['check', '-C', join(SELF, 'crates')])
-ok('没索引：get 也给同一句 hint', /-C 要指向仓库根/.test(noIdxGet.out), noIdxGet.err.trim().slice(0, 60))
-ok('没索引：sweep 不许回「还差 0」', /-C 要指向仓库根/.test(noIdxSweep.err) && !/还差 0/.test(noIdxSweep.out), (noIdxSweep.out + noIdxSweep.err).trim().slice(0, 60))
-ok('没索引：check 不许回「一致」', /-C 要指向仓库根/.test(noIdxCheck.err) && !/覆盖率/.test(noIdxCheck.out), (noIdxCheck.out + noIdxCheck.err).trim().slice(0, 60))
+ok('没索引：get 回同一个 dk.no_index 事件', noIdxEvent(noIdxGet.out), noIdxGet.out.trim().slice(0, 100))
+ok('没索引：sweep 回同一个 dk.no_index 事件（不许「还差 0」）', noIdxEvent(noIdxSweep.out) && !/还差 0/.test(noIdxSweep.out), noIdxSweep.out.trim().slice(0, 100))
+ok('没索引：check 回同一个 dk.no_index 事件（不许「一致」）', noIdxEvent(noIdxCheck.out) && !/覆盖率/.test(noIdxCheck.out), noIdxCheck.out.trim().slice(0, 100))
 
 // 目录不存在 ≠ 没有索引：两句提示对应两种下一步（改 -C 还是去问那个仓库的人）。
 const noDir = cli(['check', '-C', join(SELF, 'no-such-dir')])

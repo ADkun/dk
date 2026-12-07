@@ -75,6 +75,7 @@ gh release view v0.3.6
 - **升号先更新锁文件**：三处版本号和 `SPEC.md` 改完后跑 `cargo update -p dk -p dk-core`，让 `Cargo.lock` 跟上。漏了这步，八条门禁里带 `--locked` 的会报 `cannot update the lock file`。
 - **正文不许手写**：`scripts/release-notes.mjs` 从变更记录那一格生成，按圈号切成条目（一条变更一行）。
   要改正文就改 `SPEC.md` 那一格，两处维护必然对不上——首发那次就漏了半截。
+- **打 tag 前先确认该 commit 的 ci.yml 已绿**：release.yml 只做 verify+build，不替你跑 test；红着打 tag 会把「CI 红」定格在那个提交上。
 - **跑坏了不用挪 tag**：`gh workflow run release.yml --ref main -f tag=v0.3.6`。
   流水线三个 job 都把 `ref` 钉在那个 tag 上，所以能用 main 上的流水线、取该 tag 的代码重建资产。
 - 下载验证：`sha256sum -c SHA256SUMS.txt`，再解压跑 `dk --version` 看是不是那一版。
