@@ -109,9 +109,9 @@ ok('Config 要么是 schemastery 描述符要么是 undefined，不抛错',
 const { ctx, tools, sections, effects } = makeCtx(SELF)
 mod.apply(ctx, { binary: BIN })
 
-const EXPECT = ['dk_init', 'dk_map', 'dk_get', 'dk_put', 'dk_sweep', 'dk_check']
+const EXPECT = ['dk_init', 'dk_map', 'dk_get', 'dk_put', 'dk_sweep', 'dk_check', 'dk_store']
 console.log('== 工具注册 ==')
-ok('注册六个工具', tools.size === 6, [...tools.keys()].join(','))
+ok('注册七个工具', tools.size === 7, [...tools.keys()].join(','))
 ok('名字与原生命名一致', EXPECT.every(n => tools.has(n)))
 for (const [name, def] of tools) {
   if (!def.parameters || def.parameters.type !== 'object') { fail++; console.log('  FAIL ' + name + ' 缺 parameters') }
@@ -127,7 +127,7 @@ ok('dk_map 的跨库命令带 <任务描述>', /dk -C <目录> map <任务描述
 console.log('== 三处声明不许漂：插件描述 vs dk mcp ==')
 const mcpDesc = await mcpToolDescriptions()
 const drift = EXPECT.filter(n => (tools.get(n)?.description || '') !== (mcpDesc.get(n) || ''))
-ok('六个工具的描述两侧逐字相同', drift.length === 0, drift.length ? '漂移：' + drift.join(',') : '6/6')
+ok('七个工具的描述两侧逐字相同', drift.length === 0, drift.length ? '漂移：' + drift.join(',') : '7/7')
 
 console.log('== 系统提示词 ==')
 ok('只加一段', sections.length === 1, String(sections.length))
@@ -153,7 +153,7 @@ ok('SKILL 带同一条跨库读法', /dk -C <目录> map <任务描述>/.test(sk
 ok('SKILL 里建库前先问人（别在别人的仓库里 dk_init）', /先问用户要不要/.test(skill))
 // A5 管的是所有会进上下文的文案，不只是提示词：六条工具描述同样每次都在。
 const a5 = (s) => !/read|write|edit|ask_user/.test(String(s).replace(/dk_\w+/g, ''))
-ok('A5：六条工具描述都不含 harness 工具名', EXPECT.every(n => a5(tools.get(n).description || '')),
+ok('A5：七条工具描述都不含 harness 工具名', EXPECT.every(n => a5(tools.get(n).description || '')),
   'dk:' + EXPECT.filter(n => !a5(tools.get(n).description || '')).join(','))
 ok('A5：SKILL 也不含 harness 工具名（扣掉 dk_* 后）', a5(skill))
 ok('两层提示词都把「找该读的（dk_map）」与「改某个文件前」拆成两个时机',
@@ -291,6 +291,8 @@ ok('§12 没有那一版 → 退出非 0，不产出空正文', /没有 v0\.0\.0
 console.log('== 第二个 root：写链路（临时目录）==')
 rmSync(TEMP, { recursive: true, force: true })
 mkdirSync(join(TEMP, 'src'), { recursive: true })
+// 让临时目录成为独立仓库根：新根解析按 SPEC 上溯 .git，否则会落到本仓库根。
+execFileSync('git', ['init', '-q', TEMP])
 writeFileSync(join(TEMP, 'src/alpha.rs'), 'pub fn alpha() -> u32 { 1 }\n')
 writeFileSync(join(TEMP, 'src/beta.rs'), 'pub fn beta() -> u32 { 2 }\n')
 const second = makeCtx(TEMP)
