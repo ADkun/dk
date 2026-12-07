@@ -522,7 +522,8 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 
 **不注册任何钩子。** 它没有业务逻辑，只有转发。
 
-实现是 `package/index.js`，459 行，其中 110 行是七份工具 schema 的声明（`package/index.js:278-387`，与 `serve::handle` 逐参数对齐），真正的手写逻辑 349 行：一个按 root 复用的 `dk serve` 客户端（NDJSON 分行、
+实现是 `package/index.js`：一个百余行的工具 schema 声明块（与 `serve::handle` 逐参数对齐），
+其余是手写的转发逻辑——一个按 root 复用的 `dk serve` 客户端（NDJSON 分行、
 **pending 按子进程归属**、按 id 结单、超时、中止、死亡重起）+ 仓库根上溯 + 二进制探测 +
 注册循环 + 一段提示词。零 `@deepseek-ai/*` 运行时依赖，`Config` 用 `createRequire` 探测
 `@deepseek-ai/schemastery`，探测不到只是没有设置页表单，不影响插件工作。
@@ -530,7 +531,7 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 两条与部署相关的默认值：
 - `binary` 留空 = 先找本仓库的 `target/{release,debug}/dk`，再走 `PATH` 上的 `dk`。
   写死绝对路径的配置换台机器就 `ENOENT`（审查 S3）。
-- `root` 留空 = 跟随会话目录并向上找 `.dk/`（见 §3「工作目录与仓库根」）。
+- `root` 留空 = 跟随会话目录：先按全局映射（`~/.dk`）做仓库根最长前缀匹配，再向上找 `.git`（见 §3「工作目录与仓库根」）。
 
 ---
 
