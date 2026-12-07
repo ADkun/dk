@@ -126,6 +126,8 @@ for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specT
 const CN_NUM = { '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
 const EN_NUM = { six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const lineOf = (text, idx) => text.slice(0, idx).split('\n').length;
+// 扫前剥掉 Markdown 链接/锚点 [文字](#锚点)（用等长空格替换，行号不漂）：它不是「N 个工具」的计数声明。
+const stripLinks = (s) => s.replace(/\[[^\]]*\]\([^)]*\)/g, (m) => m.replace(/[^\n]/g, ' '));
 const specCurrent = norm(read('SPEC.md')).split('\n## 12. 变更记录')[0]; // 历史按章节整段截断，不按句式猜
 const numeralFiles = [
   ['SPEC.md', specCurrent],
@@ -147,16 +149,18 @@ const CN_BROAD = /([六七八九十])(?:\s*[^\s，。；、！？：\n]{1,6}){1,
 const EN_BROAD = /(six|seven|eight|nine|ten)\s+(?:[A-Za-z0-9_-]+\s+){1,3}tools?/gi;
 const pending = [];
 for (const [file, text] of numeralFiles) {
-  for (const m of text.matchAll(CN_STRICT)) {
+  const scan = stripLinks(text);
+  for (const m of scan.matchAll(CN_STRICT)) {
     if (CN_NUM[m[1]] !== actualTools.size) bad.push(file + ':' + lineOf(text, m.index) + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
   }
-  for (const m of text.matchAll(EN_STRICT)) {
+  for (const m of scan.matchAll(EN_STRICT)) {
     if (EN_NUM[m[1].toLowerCase()] !== actualTools.size) bad.push(file + ':' + lineOf(text, m.index) + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
   }
 }
 for (const [file, text] of numeralFiles) {
+  const scan = stripLinks(text);
   for (const re of [CN_BROAD, EN_BROAD]) {
-    for (const m of text.matchAll(re)) {
+    for (const m of scan.matchAll(re)) {
       if (CN_STRICT_ONE.test(m[0]) || EN_STRICT_ONE.test(m[0])) continue;
       pending.push(file + ':' + lineOf(text, m.index) + '「' + m[0] + '」（实际 ' + actualTools.size + ' 个工具，请确认这句说的是工具数）');
     }
