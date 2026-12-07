@@ -13,7 +13,16 @@ pub enum Outcome {
 }
 
 const PRUNE: &[&str] = &[
-    ".git", ".dk", "node_modules", "target", ".venv", "__pycache__", ".idea", "build", "dist", "out",
+    ".git",
+    ".dk",
+    "node_modules",
+    "target",
+    ".venv",
+    "__pycache__",
+    ".idea",
+    "build",
+    "dist",
+    "out",
 ];
 
 pub fn selfheal(store: &mut Store) -> Result<Outcome> {
@@ -90,7 +99,11 @@ pub fn selfheal(store: &mut Store) -> Result<Outcome> {
     }
 
     if claiming.len() >= 2 {
-        let ev = if claiming.len() == 2 { "dk.two_indexes" } else { "dk.multi_candidates" };
+        let ev = if claiming.len() == 2 {
+            "dk.two_indexes"
+        } else {
+            "dk.multi_candidates"
+        };
         return Ok(Outcome::Report(json!({
             "event": ev,
             "root": global::pretty(&root),
@@ -117,7 +130,11 @@ pub fn selfheal(store: &mut Store) -> Result<Outcome> {
     global::modify(&cfg_path, |cfg2| {
         cfg2.mappings.insert(
             key.clone(),
-            Entry { store: rel.clone(), source: "auto".into(), bound_at: Some(global::now_rfc3339()) },
+            Entry {
+                store: rel.clone(),
+                source: "auto".into(),
+                bound_at: Some(global::now_rfc3339()),
+            },
         );
         Ok(())
     })?;
@@ -131,15 +148,19 @@ pub fn selfheal(store: &mut Store) -> Result<Outcome> {
 
 /// 从 .dk-idx 上溯到仓库根的相对路径写入 root.ref；（dir 与 root 都必须存在）。
 pub fn write_root_ref(dir: &Path, root: &Path) -> Result<()> {
-    let cd = std::fs::canonicalize(dir).with_context(|| format!("canonicalize {}", dir.display()))?;
-    let cr = std::fs::canonicalize(root).with_context(|| format!("canonicalize {}", root.display()))?;
+    let cd =
+        std::fs::canonicalize(dir).with_context(|| format!("canonicalize {}", dir.display()))?;
+    let cr =
+        std::fs::canonicalize(root).with_context(|| format!("canonicalize {}", root.display()))?;
     let mut cur = cd.as_path();
     let mut ups = 0usize;
     loop {
         if cur == cr {
             break;
         }
-        cur = cur.parent().context("存储目录不在仓库根内，无法写 root.ref")?;
+        cur = cur
+            .parent()
+            .context("存储目录不在仓库根内，无法写 root.ref")?;
         ups += 1;
         if ups > 256 {
             bail!("存储目录层级过深");
@@ -177,7 +198,9 @@ fn claims_root(d: &Path, canon_root: &Path) -> bool {
 }
 
 fn rel_between(canon_root: &Path, d: &Path) -> Result<String> {
-    let rel = d.strip_prefix(canon_root).with_context(|| "候选不在仓库内")?;
+    let rel = d
+        .strip_prefix(canon_root)
+        .with_context(|| "候选不在仓库内")?;
     let parts: Vec<String> = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy().to_string())
@@ -276,8 +299,14 @@ mod tests {
         let dir = root.join("mod/.dk-idx");
         fs::create_dir_all(&dir).unwrap();
         write_root_ref(&dir, &root).unwrap();
-        assert_eq!(fs::read_to_string(dir.join("root.ref")).unwrap().trim(), "../..");
-        assert_eq!(resolve_root_ref(&dir).unwrap(), fs::canonicalize(&root).unwrap());
+        assert_eq!(
+            fs::read_to_string(dir.join("root.ref")).unwrap().trim(),
+            "../.."
+        );
+        assert_eq!(
+            resolve_root_ref(&dir).unwrap(),
+            fs::canonicalize(&root).unwrap()
+        );
     }
 
     #[test]
@@ -358,7 +387,11 @@ mod tests {
         let mut c = GlobalConfig::default();
         c.mappings.insert(
             norm_key(&root).unwrap(),
-            Entry { store: "mod/.dk-idx".into(), source: "manual".into(), bound_at: None },
+            Entry {
+                store: "mod/.dk-idx".into(),
+                source: "manual".into(),
+                bound_at: None,
+            },
         );
         save_to(&cfg, &c).unwrap();
         let mut s = store_with_cfg(&root, &cfg);
@@ -374,18 +407,42 @@ mod tests {
         mk_idx(&root.join("mod/.dk-idx"), "../..");
         // 建真 git 仓并提交
         let run = |args: &[&str]| {
-            let st = std::process::Command::new("git").arg("-C").arg(&root).args(args).status().unwrap();
+            let st = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .status()
+                .unwrap();
             assert!(st.success(), "git {args:?} failed");
         };
         run(&["init", "-q"]);
-        run(&["-c", "user.email=t@t", "-c", "user.name=t", "add", "mod/.dk-idx/map.txt"]);
-        run(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"]);
+        run(&[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "add",
+            "mod/.dk-idx/map.txt",
+        ]);
+        run(&[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "x",
+        ]);
         let cands = git_candidates(&root);
         let canon = fs::canonicalize(root.join("mod/.dk-idx")).unwrap();
-        assert!(cands.iter().any(|c| fs::canonicalize(c).ok().as_deref() == Some(canon.as_path())), "{cands:?}");
+        assert!(
+            cands
+                .iter()
+                .any(|c| fs::canonicalize(c).ok().as_deref() == Some(canon.as_path())),
+            "{cands:?}"
+        );
     }
 }
-
 
 #[cfg(test)]
 mod concurrency_tests {
@@ -393,7 +450,9 @@ mod concurrency_tests {
     use crate::store::Store;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p

@@ -128,7 +128,9 @@ mod portability_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -143,7 +145,9 @@ mod portability_tests {
         fs::write(dir.join(".dkignore"), "src/a.rs\n").unwrap();
         let r = Rules::load(&root, &dir.join(".dkignore")).unwrap();
         assert!(r.is_ignored("src/a.rs", false), "相对仓库根应命中");
-        assert!(!r.is_ignored("mod/.dk-idx/src/a.rs", false), "按 dir 相对则不该命中");
+        assert!(
+            !r.is_ignored("mod/.dk-idx/src/a.rs", false),
+            "按 dir 相对则不该命中"
+        );
     }
 }
-

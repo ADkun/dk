@@ -29,10 +29,14 @@ pub fn run(store: &mut Store) -> Result<()> {
         let req: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(e) => {
-                writeln!(out, "{}", json!({
-                    "jsonrpc": "2.0", "id": Value::Null,
-                    "error": {"code": -32700, "message": format!("请求不是合法 JSON：{e}")},
-                }))?;
+                writeln!(
+                    out,
+                    "{}",
+                    json!({
+                        "jsonrpc": "2.0", "id": Value::Null,
+                        "error": {"code": -32700, "message": format!("请求不是合法 JSON：{e}")},
+                    })
+                )?;
                 out.flush()?;
                 continue;
             }
@@ -75,7 +79,9 @@ fn handle_request(store: &mut Store, req: &Value) -> Option<Value> {
                     return Some(json!({"jsonrpc": "2.0", "id": id, "result": content}));
                 }
                 Err(e) => {
-                    return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("{e:#}")}}));
+                    return Some(
+                        json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("{e:#}")}}),
+                    );
                 }
             }
         }

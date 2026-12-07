@@ -1573,7 +1573,9 @@ mod portability_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> PathBuf {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -1588,13 +1590,20 @@ mod portability_tests {
         let mut c = crate::global::GlobalConfig::default();
         c.mappings.insert(
             crate::global::norm_key(&root).unwrap(),
-            crate::global::Entry { store: "modA/.dk-idx".into(), source: "manual".into(), bound_at: None },
+            crate::global::Entry {
+                store: "modA/.dk-idx".into(),
+                source: "manual".into(),
+                bound_at: None,
+            },
         );
         crate::global::save_to(&cfg, &c).unwrap();
         let mut s = Store::open_with_cfg(&root, None, &cfg).unwrap();
         assert!(s.is_relocated());
         assert_eq!(s.dir(), root.join("modA/.dk-idx"));
-        c.mappings.get_mut(&crate::global::norm_key(&root).unwrap()).unwrap().store = "modB/.dk-idx".into();
+        c.mappings
+            .get_mut(&crate::global::norm_key(&root).unwrap())
+            .unwrap()
+            .store = "modB/.dk-idx".into();
         crate::global::save_to(&cfg, &c).unwrap();
         s.reroute().unwrap();
         assert_eq!(s.dir(), root.join("modB/.dk-idx"));
@@ -1611,4 +1620,3 @@ mod portability_tests {
         assert!(s.dir_rel().is_none());
     }
 }
-

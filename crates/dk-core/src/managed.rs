@@ -226,7 +226,9 @@ mod portability_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -239,8 +241,13 @@ mod portability_tests {
         fs::write(root.join("mod/.dk-idx/map.txt"), "x\n").unwrap();
         fs::write(root.join("src/a.rs"), "x\n").unwrap();
         let rules = Rules::load(&root, &root.join(".dkignore")).unwrap();
-        assert!(matches!(verify(&root, &rules, "mod/.dk-idx/map.txt", Some("mod/.dk-idx")), Verdict::Rejected(_)));
-        assert!(matches!(verify(&root, &rules, "src/a.rs", Some("mod/.dk-idx")), Verdict::Managed { .. }));
+        assert!(matches!(
+            verify(&root, &rules, "mod/.dk-idx/map.txt", Some("mod/.dk-idx")),
+            Verdict::Rejected(_)
+        ));
+        assert!(matches!(
+            verify(&root, &rules, "src/a.rs", Some("mod/.dk-idx")),
+            Verdict::Managed { .. }
+        ));
     }
 }
-
