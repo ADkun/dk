@@ -98,7 +98,7 @@ for (const file of ['AGENTS.md', 'MAINTAINING.md', 'README.md', 'README.en.md', 
   if (!map.includes('`' + file + '`')) bad.push('MAINTAINING.md 的文档地图里没有 ' + file);
 }
 
-// 7. 工具清单：文档声明的工具数与名字必须等于实际 MCP tools/list（mcp.rs 的 tool_specs 就是 tools/list 的定义处）
+// 7. 工具清单：文档声明的工具数与名字必须等于实际 MCP tools/list。实际取 mcp.rs 的 tool_specs（tools/list 的实现处，meta job 无二进制也能判）；逐字描述与真 tools/list 的对拍在 e2e（起真 dk mcp），这里只判数量与名字集合，二者分工。
 //    「六个工具」曾活了一整版：SPEC §3 与中英 README 都写六个，实现与 e2e 已是七个（v0.4.0 加了 dk_store）。
 const toolSet = (re, text) => new Set([...text.matchAll(re)].map((m) => m[1]));
 const actualTools = toolSet(/"name":\s*"(dk_[a-z_]+)"/g, mcpSrc);
@@ -107,15 +107,45 @@ const spec3 = norm(read('SPEC.md')).split('## 3. 工具面')[1]?.split(/\n## /)[
 const specTools = toolSet(/^### (dk_[a-z_]+)\s*$/gm, spec3);
 const readmeTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.md'));
 const readmeEnTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.en.md'));
+const pkgJsonTools = toolSet(/(dk_[a-z_]+)/g, read('package/package.json'));
 const toolNames = (s) => [...s].sort().join(', ');
 const sameToolSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
-for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specTools], ['README.md 工具表', readmeTools], ['README.en.md 工具表', readmeEnTools]]) {
+for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specTools], ['README.md 工具表', readmeTools], ['README.en.md 工具表', readmeEnTools], ['package.json meta 名单', pkgJsonTools]]) {
   if (sameToolSet(actualTools, set)) continue;
   const miss = [...actualTools].filter((x) => !set.has(x));
   const extra = [...set].filter((x) => !actualTools.has(x));
   const delta = [miss.length ? '缺 ' + miss.join(',') : '', extra.length ? '多 ' + extra.join(',') : ''].filter(Boolean).join('；') || '数量/集合不符';
   bad.push('工具清单不一致：实际 mcp.rs tool_specs 有 ' + actualTools.size + ' 个（' + toolNames(actualTools) + '）；' + label + ' 写了 ' + set.size + ' 个（' + toolNames(set) + '）；差异：' + delta);
 }
+
+// 7b. 数字口径：文档里的「六/七/八…工具」与英文 six/seven… tools 必须等于实际数量。
+//     盲区：只比名字集合时，把「## 七个工具」改成「六个工具」而 7 行不动，集合仍相等，必须另外比数字。
+const CN_NUM = { '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+const EN_NUM = { six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const numeralFiles = [
+  ['SPEC.md', norm(read('SPEC.md')).split('\n## 12.')[0]], // §12 是历史记录，不参与当前口径
+  ['README.md', read('README.md')],
+  ['README.en.md', read('README.en.md')],
+  ['package/package.json', read('package/package.json')],
+  ['package/README.md', read('package/README.md')],
+  ['package/locale/zh.json', read('package/locale/zh.json')],
+  ['package/locale/en.json', read('package/locale/en.json')],
+  ['package/cordis.patch.yml', read('package/cordis.patch.yml')],
+  ['package/index.js', read('package/index.js')],
+  ['package/lib/client.js', read('package/lib/client.js')],
+];
+for (const [file, text] of numeralFiles) {
+  for (const m of text.matchAll(/([六七八九十])\s*(?:个|条)?\s*(?:原生|索引)?\s*工具/g)) {
+    if (CN_NUM[m[1]] !== actualTools.size) bad.push(file + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+  }
+  for (const m of text.matchAll(/(six|seven|eight|nine|ten)\s+(?:native\s+|index\s+)?tools?/gi)) {
+    if (EN_NUM[m[1].toLowerCase()] !== actualTools.size) bad.push(file + ' 写「' + m[0] + '」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+  }
+}
+// §3 开头的「七个，名字固定…」不是「N 工具」句式，单独取行首中文数字
+const spec3Lead = (spec3.trim().split('\n').map((s) => s.trim()).filter(Boolean)[0]) || '';
+const leadNum = spec3Lead.match(/^([六七八九十])/);
+if (leadNum && CN_NUM[leadNum[1]] !== actualTools.size) bad.push('SPEC §3 开头写「' + spec3Lead.slice(0, 24) + '…」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
 
 if (bad.length) {
   for (const line of bad) console.error('✗ ' + line);
