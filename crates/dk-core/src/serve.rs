@@ -39,7 +39,10 @@ pub fn ensure_ready(store: &mut Store) -> Result<Option<Value>> {
             store.reroute()?;
             Ok(None)
         }
-        crate::discovery::Outcome::Report(v) => Ok(Some(v)),
+        crate::discovery::Outcome::Report(v) if v["event"] != "dk.no_index" => Ok(Some(v)),
+        // 0 候选：默认仓库行为不变——不把发现层的诊断劫持成工具答案，
+        // 放行后由 handle 回既有的 status:uninitialized / NO_INDEX_HINT（§3）。
+        crate::discovery::Outcome::Report(_) => Ok(None),
     }
 }
 
@@ -269,16 +272,19 @@ fn init(store: &Store, args: &Value) -> Result<Value> {
                 p.pop();
             }
             let rf = store.dir().join("root.ref");
-            std::fs::write(&rf, format!("{p}\n")).with_context(|| format!("写 {}", rf.display()))?;
+            std::fs::write(&rf, format!("{p}\n"))
+                .with_context(|| format!("写 {}", rf.display()))?;
             root_ref = json!(p);
         }
     }
     let block = if want_block {
         match agents::upsert(store.root()) {
             Ok(o) => o.as_str(),
-            Err(e) => return Err(e.context(
-                "存储目录已建；AGENTS.md 受管块没写（索引本身还没建，要靠 dk_put 建卡）",
-            )),
+            Err(e) => {
+                return Err(e.context(
+                    "存储目录已建；AGENTS.md 受管块没写（索引本身还没建，要靠 dk_put 建卡）",
+                ))
+            }
         }
     } else {
         "skipped"
@@ -949,7 +955,9 @@ mod portability_tests {
     use serde_json::json;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -963,7 +971,11 @@ mod portability_tests {
         let mut c = GlobalConfig::default();
         c.mappings.insert(
             norm_key(&root).unwrap(),
-            Entry { store: "mod/.dk-idx".into(), source: "manual".into(), bound_at: None },
+            Entry {
+                store: "mod/.dk-idx".into(),
+                source: "manual".into(),
+                bound_at: None,
+            },
         );
         save_to(&cfg, &c).unwrap();
         let store = Store::open_with_cfg(&root, None, &cfg).unwrap();
@@ -971,7 +983,12 @@ mod portability_tests {
         assert_eq!(v["relocated"], true);
         assert_eq!(v["agents"]["status"], "skipped");
         assert!(!root.join("AGENTS.md").exists(), "零足迹不写根 AGENTS.md");
-        assert_eq!(fs::read_to_string(root.join("mod/.dk-idx/root.ref")).unwrap().trim(), "../..");
+        assert_eq!(
+            fs::read_to_string(root.join("mod/.dk-idx/root.ref"))
+                .unwrap()
+                .trim(),
+            "../.."
+        );
         assert!(root.join("mod/.dk-idx/.gitignore").exists());
     }
     // T11: ensure_ready 单候选自动绑定 + 就绪
@@ -992,7 +1009,6 @@ mod portability_tests {
     }
 }
 
-
 #[cfg(test)]
 mod store_tool_tests {
     use super::*;
@@ -1000,7 +1016,9 @@ mod store_tool_tests {
     use serde_json::json;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -1014,7 +1032,10 @@ mod store_tool_tests {
         assert_eq!(v["op"], "add");
         let c = crate::global::load_from(&cfg).unwrap().0;
         assert_eq!(
-            c.mappings.get(&crate::global::norm_key(&root).unwrap()).unwrap().store,
+            c.mappings
+                .get(&crate::global::norm_key(&root).unwrap())
+                .unwrap()
+                .store,
             "mod/.dk-idx"
         );
         let l = handle(&store, "dk_store", &json!({"op":"list"})).unwrap();
@@ -1037,4 +1058,3 @@ mod store_tool_tests {
         assert!(handle(&store, "dk_store", &json!({"op":"nope"})).is_err());
     }
 }
-

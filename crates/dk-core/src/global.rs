@@ -28,7 +28,12 @@ pub struct GlobalConfig {
 
 impl Default for GlobalConfig {
     fn default() -> Self {
-        Self { version: 1, strict: false, auto_bind: true, mappings: BTreeMap::new() }
+        Self {
+            version: 1,
+            strict: false,
+            auto_bind: true,
+            mappings: BTreeMap::new(),
+        }
     }
 }
 
@@ -87,14 +92,24 @@ pub fn load_from(path: &Path) -> Result<(GlobalConfig, Vec<String>)> {
         Err(e) => return Err(e).with_context(|| format!("读全局配置失败：{}", path.display())),
     };
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-        anyhow::anyhow!("全局配置损坏（{}）：{e}；请修复（坏配置不回落）", path.display())
+        anyhow::anyhow!(
+            "全局配置损坏（{}）：{e}；请修复（坏配置不回落）",
+            path.display()
+        )
     })?;
     let obj = v
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("全局配置顶层必须是对象：{}", path.display()))?;
-    let version = obj.get("version").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(1);
+    let version = obj
+        .get("version")
+        .and_then(|x| x.as_u64())
+        .map(|x| x as u32)
+        .unwrap_or(1);
     let strict = obj.get("strict").and_then(|x| x.as_bool()).unwrap_or(false);
-    let auto_bind = obj.get("auto_bind").and_then(|x| x.as_bool()).unwrap_or(true);
+    let auto_bind = obj
+        .get("auto_bind")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(true);
     let mut mappings = BTreeMap::new();
     if let Some(m) = obj.get("mappings") {
         let mo = m
@@ -103,15 +118,30 @@ pub fn load_from(path: &Path) -> Result<(GlobalConfig, Vec<String>)> {
         for (k, val) in mo {
             let key = norm_key_str(k);
             let entry = if let Some(s) = val.as_str() {
-                Entry { store: s.to_string(), source: "manual".into(), bound_at: None }
+                Entry {
+                    store: s.to_string(),
+                    source: "manual".into(),
+                    bound_at: None,
+                }
             } else if let Some(o) = val.as_object() {
                 let Some(store) = o.get("store").and_then(|x| x.as_str()) else {
                     warns.push(format!("mappings[{k}] 缺 store，已忽略"));
                     continue;
                 };
-                let source = o.get("source").and_then(|x| x.as_str()).unwrap_or("manual").to_string();
-                let bound_at = o.get("bound_at").and_then(|x| x.as_str()).map(|s| s.to_string());
-                Entry { store: store.to_string(), source, bound_at }
+                let source = o
+                    .get("source")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("manual")
+                    .to_string();
+                let bound_at = o
+                    .get("bound_at")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string());
+                Entry {
+                    store: store.to_string(),
+                    source,
+                    bound_at,
+                }
             } else {
                 warns.push(format!("mappings[{k}] 值类型非法，已忽略"));
                 continue;
@@ -119,7 +149,15 @@ pub fn load_from(path: &Path) -> Result<(GlobalConfig, Vec<String>)> {
             mappings.insert(key, entry);
         }
     }
-    Ok((GlobalConfig { version, strict, auto_bind, mappings }, warns))
+    Ok((
+        GlobalConfig {
+            version,
+            strict,
+            auto_bind,
+            mappings,
+        },
+        warns,
+    ))
 }
 
 /// 原子写（生产路径）。
@@ -136,7 +174,10 @@ pub fn save_to(path: &Path, cfg: &GlobalConfig) -> Result<()> {
     text.push('\n');
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &text).with_context(|| format!("写 {}", tmp.display()))?;
-    std::fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp)?
+        .sync_all()?;
     std::fs::rename(&tmp, path).with_context(|| format!("rename -> {}", path.display()))?;
     Ok(())
 }
@@ -174,7 +215,11 @@ impl ConfigLock {
         let start = Instant::now();
         let mut wait = Duration::from_millis(5);
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(mut f) => {
                     use std::io::Write;
                     let _ = f.write_all(token.as_bytes());
@@ -292,7 +337,11 @@ pub fn cmd_add(cfg_path: &Path, root: &Path, subdir: &str) -> Result<String> {
     modify(cfg_path, |cfg| {
         cfg.mappings.insert(
             key.clone(),
-            Entry { store: store_rel.clone(), source: "manual".into(), bound_at: Some(now_rfc3339()) },
+            Entry {
+                store: store_rel.clone(),
+                source: "manual".into(),
+                bound_at: Some(now_rfc3339()),
+            },
         );
         Ok(())
     })?;
@@ -353,7 +402,10 @@ pub fn validate_rel(rel: &str) -> Result<()> {
 
 pub fn norm_rel_str(rel: &str) -> String {
     let s = rel.replace('\\', "/");
-    let parts: Vec<&str> = s.split('/').filter(|x| !x.is_empty() && *x != ".").collect();
+    let parts: Vec<&str> = s
+        .split('/')
+        .filter(|x| !x.is_empty() && *x != ".")
+        .collect();
     parts.join("/")
 }
 
@@ -371,9 +423,14 @@ pub fn ensure_within(root: &Path, dir: &Path) -> Result<()> {
             None => break,
         }
     }
-    let ca = std::fs::canonicalize(&anc).with_context(|| format!("canonicalize {}", anc.display()))?;
+    let ca =
+        std::fs::canonicalize(&anc).with_context(|| format!("canonicalize {}", anc.display()))?;
     if !ca.starts_with(&cr) {
-        bail!("存储目录越界：{} 不在仓库根 {} 内", dir.display(), root.display());
+        bail!(
+            "存储目录越界：{} 不在仓库根 {} 内",
+            dir.display(),
+            root.display()
+        );
     }
     Ok(())
 }
@@ -451,7 +508,11 @@ pub fn resolve_dir_in(
 
 /// 显式存储目录（--store-dir/env）。生产必须在仓库内；仓库外需 \`DK_STORE_DEBUG_OUTSIDE=1\`。
 fn resolve_explicit(root: &Path, raw: &Path) -> Result<(PathBuf, Option<String>)> {
-    let dir = if raw.is_absolute() { raw.to_path_buf() } else { root.join(raw) };
+    let dir = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        root.join(raw)
+    };
     match ensure_within(root, &dir) {
         Ok(()) => Ok((dir.clone(), rel_within(root, &dir))),
         Err(e) => {
@@ -461,7 +522,8 @@ fn resolve_explicit(root: &Path, raw: &Path) -> Result<(PathBuf, Option<String>)
             if allow {
                 Ok((dir, None))
             } else {
-                Err(e.context("存储目录必须在仓库内（调试如需仓库外，设 DK_STORE_DEBUG_OUTSIDE=1）"))
+                Err(e
+                    .context("存储目录必须在仓库内（调试如需仓库外，设 DK_STORE_DEBUG_OUTSIDE=1）"))
             }
         }
     }
@@ -528,7 +590,11 @@ mod tests {
         let mut c = GlobalConfig::default();
         c.mappings.insert(
             norm_key(&root).unwrap(),
-            Entry { store: "mod/.dk-idx".into(), source: "manual".into(), bound_at: None },
+            Entry {
+                store: "mod/.dk-idx".into(),
+                source: "manual".into(),
+                bound_at: None,
+            },
         );
         save_to(&cfg, &c).unwrap();
         let (d, rel) = resolve_dir_in(&root, None, &cfg).unwrap();
@@ -538,8 +604,10 @@ mod tests {
         // strict + 无映射 -> 报错
         let root2 = tmp("global_resolve_strict");
         let cfg2 = root2.join("cfg/config.json");
-        let mut c2 = GlobalConfig::default();
-        c2.strict = true;
+        let c2 = GlobalConfig {
+            strict: true,
+            ..Default::default()
+        };
         save_to(&cfg2, &c2).unwrap();
         assert!(resolve_dir_in(&root2, None, &cfg2).is_err());
     }
@@ -573,7 +641,9 @@ mod lock_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> PathBuf {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
@@ -583,7 +653,14 @@ mod lock_tests {
         let root = tmp("glock_mod");
         let cfg = root.join("cfg/config.json");
         modify(&cfg, |c| {
-            c.mappings.insert("k".into(), Entry { store: "m/.dk-idx".into(), source: "manual".into(), bound_at: None });
+            c.mappings.insert(
+                "k".into(),
+                Entry {
+                    store: "m/.dk-idx".into(),
+                    source: "manual".into(),
+                    bound_at: None,
+                },
+            );
             Ok(())
         })
         .unwrap();
@@ -603,20 +680,24 @@ mod lock_tests {
     }
 }
 
-
 #[cfg(test)]
 mod store_iface_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> PathBuf {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
     }
     #[test]
     fn subdir_appends_store_dir() {
-        assert_eq!(store_rel_from_subdir("libOpenGaussbk").unwrap(), "libOpenGaussbk/.dk-idx");
+        assert_eq!(
+            store_rel_from_subdir("libOpenGaussbk").unwrap(),
+            "libOpenGaussbk/.dk-idx"
+        );
         assert_eq!(store_rel_from_subdir("a/b").unwrap(), "a/b/.dk-idx");
         assert_eq!(store_rel_from_subdir(".").unwrap(), ".dk-idx");
         assert_eq!(store_rel_from_subdir("").unwrap(), ".dk-idx");
@@ -643,7 +724,13 @@ mod store_iface_tests {
         let root = tmp("si_add");
         let cfg = root.join("cfg/config.json");
         cmd_add(&cfg, &root, "mod").unwrap();
-        let e = load_from(&cfg).unwrap().0.mappings.get(&norm_key(&root).unwrap()).cloned().unwrap();
+        let e = load_from(&cfg)
+            .unwrap()
+            .0
+            .mappings
+            .get(&norm_key(&root).unwrap())
+            .cloned()
+            .unwrap();
         assert_eq!(e.store, "mod/.dk-idx");
         let (dir, rel) = resolve_dir_in(&root, None, &cfg).unwrap();
         assert_eq!(dir, root.join("mod/.dk-idx"));
@@ -655,7 +742,13 @@ mod store_iface_tests {
         let cfg = root.join("cfg/config.json");
         let full = "os_public/App/sdatad/backup/opengauss/.dk-idx";
         cmd_add(&cfg, &root, full).unwrap();
-        let e = load_from(&cfg).unwrap().0.mappings.get(&norm_key(&root).unwrap()).cloned().unwrap();
+        let e = load_from(&cfg)
+            .unwrap()
+            .0
+            .mappings
+            .get(&norm_key(&root).unwrap())
+            .cloned()
+            .unwrap();
         assert_eq!(e.store, full);
         let (dir, rel) = resolve_dir_in(&root, None, &cfg).unwrap();
         assert_eq!(rel.as_deref(), Some(full));
@@ -671,4 +764,3 @@ mod store_iface_tests {
         assert_eq!(load_from(&cfg).unwrap().0.mappings.len(), 0);
     }
 }
-

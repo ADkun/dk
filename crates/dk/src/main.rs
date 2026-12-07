@@ -119,6 +119,13 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    // 目录不存在：统一在这里回「工作目录不存在」，别让 Store::open 的 canonicalize 冒裸 os error。
+    if !cli.root.is_dir() {
+        bail!(
+            "工作目录不存在：{}（-C / root 要指向真实存在的目录）",
+            cli.root.display()
+        );
+    }
     let mut store = Store::open_opts(&cli.root, cli.store_dir.as_deref())?;
     match cli.cmd {
         Cmd::Store { cmd } => {
@@ -135,7 +142,11 @@ fn run() -> Result<()> {
         Cmd::Init { no_agents } => {
             // 只在 --no-agents 时显式传 false；否则交给 serve 按模式取默认
             // （relocated 默认不写根 AGENTS.md，默认仓库仍写）。
-            let args = if no_agents { json!({ "agents": false }) } else { json!({}) };
+            let args = if no_agents {
+                json!({ "agents": false })
+            } else {
+                json!({})
+            };
             let v = serve::handle(&store, "dk_init", &args)?;
             println!("{}", serde_json::to_string_pretty(&v)?);
             Ok(())
@@ -334,6 +345,10 @@ fn run() -> Result<()> {
 /// map/get/put/sweep/check 前：未初始化则尝试发现/自愈；绑上则 reroute 后继续（等价重试一次），
 /// 需上报则打印结构化事件并停止（返回 false）。
 fn ensure_ready(store: &mut Store) -> Result<bool> {
+    // 目录不存在：交给 handle 统一回「工作目录不存在」，发现/自愈不处理缺目录（否则裸 canonicalize 报错）。
+    if !store.root().is_dir() {
+        return Ok(true);
+    }
     store.reroute()?;
     match serve::ensure_ready(store)? {
         Some(v) => {
@@ -528,7 +543,11 @@ fn serve_loop(store: &mut Store) -> Result<()> {
         let args = req.get("args").cloned().unwrap_or(json!({}));
         // 每请求重解 dir（长驻进程据此感知映射变更），并对非 init 工具做发现/自愈——效果==CLI、不重启。
         if let Err(e) = store.reroute() {
-            writeln!(out, "{}", json!({"id": id, "ok": false, "error": format!("{e:#}")}))?;
+            writeln!(
+                out,
+                "{}",
+                json!({"id": id, "ok": false, "error": format!("{e:#}")})
+            )?;
             out.flush()?;
             continue;
         }
@@ -542,7 +561,11 @@ fn serve_loop(store: &mut Store) -> Result<()> {
                     continue;
                 }
                 Err(e) => {
-                    writeln!(out, "{}", json!({"id": id, "ok": false, "error": format!("{e:#}")}))?;
+                    writeln!(
+                        out,
+                        "{}",
+                        json!({"id": id, "ok": false, "error": format!("{e:#}")})
+                    )?;
                     out.flush()?;
                     continue;
                 }

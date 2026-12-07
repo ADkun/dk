@@ -50,7 +50,7 @@ pub fn walk(root: &Path, rules: &Rules, exclude: Option<&str>) -> Result<Walk> {
                 continue;
             }
             if ft.is_dir() {
-                let excluded = exclude.map_or(false, |e| {
+                let excluded = exclude.is_some_and(|e| {
                     !e.is_empty() && (rel == e || rel.starts_with(&format!("{e}/")))
                 });
                 if is_builtin_dir(&name) || rules.is_ignored(&rel, true) || excluded {
@@ -111,7 +111,11 @@ pub struct SweepBatch {
 /// 未建卡文件的前 `limit` 个（字典序稳定，重跑即续跑）。
 pub fn sweep(store: &Store, limit: usize) -> Result<SweepBatch> {
     let rules = Rules::load(store.root(), &store.ignore_path())?;
-    let exclude = if store.is_relocated() { store.dir_rel() } else { None };
+    let exclude = if store.is_relocated() {
+        store.dir_rel()
+    } else {
+        None
+    };
     let all = walk(store.root(), &rules, exclude)?.files;
     let (cards, _) = store.load()?;
     let carded: BTreeSet<String> = cards.into_iter().map(|c| c.path).collect();
@@ -264,7 +268,9 @@ mod portability_tests {
     use super::*;
     use std::fs;
     fn tmp(tag: &str) -> std::path::PathBuf {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp").join(tag);
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(tag);
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(p.join("src")).unwrap();
         p
@@ -282,4 +288,3 @@ mod portability_tests {
         assert_eq!(w.files, vec!["src/a.rs".to_string()]);
     }
 }
-
