@@ -29,8 +29,8 @@ dk 是本地仓库索引：`.dk/map.txt` 一行一文件，写职责、关系、
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-node --test package/test/prompt.test.mjs
-node package/test/e2e.mjs
+npm --prefix package run test:unit      # 插件壳单元（文件清单只在 package/package.json）
+npm --prefix package run test:e2e
 node scripts/check-maintain.mjs
 cargo build --release --locked   # 重编前先 Stop-Process -Name dk -Force（常驻 dk serve 占着二进制）
 cargo run --release --locked -- check

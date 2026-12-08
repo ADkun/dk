@@ -74,12 +74,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Node 22 的 `node --test <目录>` 不展开目录（会报 MODULE_NOT_FOUND），必须点名文件。
-      # 新增 *.test.mjs 时同步改这里与 package/package.json 的 test 脚本。
+      # 测试文件清单只有一份：package/package.json 的 test:unit / test:e2e。
+      # 此前这里是手抄的清单，新增两个 *.test.mjs 时漏抄——CI 照常绿，那 48 条测试一条没跑。
       - name: 插件壳（单元）
-        run: node --test package/test/prompt.test.mjs
+        run: npm --prefix package run test:unit
       - name: 插件壳（fake-ctx 端到端）
-        run: node package/test/e2e.mjs
+        run: npm --prefix package run test:e2e
       # 索引自检放最后：卡要跟代码一起改。索引漂移在这里变红，而不是等下一次 dk_map 返回旧卡。
       - name: 本仓库索引自检
         run: cargo run --release --locked -- check

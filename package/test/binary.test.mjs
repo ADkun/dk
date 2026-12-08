@@ -361,16 +361,21 @@ test("update-1 parseVersion / compareVersions：按数字比（0.4.10 > 0.4.9）
 
 test("update-1b updateView：版本号读不懂只说 unknown，绝不许落到「已是最新」", async () => {
   const { updateView } = await import("../index.js");
-  const latest = { version: "0.5.0", error: null };
+  // 插件自己的版本从 package.json 现读，夹具版本用「必然更旧 / 必然更新」的两端：
+  // 硬编码 0.4.2 的写法在每次发版都会翻车一次（本次发版就撞上了）。
+  const V = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+  const nextMajor = (v) => (Number(v.split(".")[0]) + 1) + ".0.0";
+  const LATEST = nextMajor(V);
+  const latest = { version: LATEST, error: null };
   assert.equal(updateView({ state: "available", version: "dev" }, latest).binaryState, "unknown");
   assert.equal(updateView({ state: "missing" }, latest).binaryState, "unknown");
-  assert.equal(updateView({ state: "available", version: "v0.4.2" }, latest).binaryState, "current");
-  assert.equal(updateView({ state: "available", version: "0.4.1" }, latest).binaryState, "outdated");
-  assert.equal(updateView({ state: "available", version: "0.6.0" }, latest).binaryState, "ahead");
-  const view = updateView({ state: "available", version: "0.4.2" }, { version: "0.5.0", error: null });
+  assert.equal(updateView({ state: "available", version: "v" + V }, latest).binaryState, "current");
+  assert.equal(updateView({ state: "available", version: "0.0.1" }, latest).binaryState, "outdated");
+  assert.equal(updateView({ state: "available", version: LATEST }, latest).binaryState, "ahead");
+  const view = updateView({ state: "available", version: V }, { version: LATEST, error: null });
   assert.equal(view.pluginState, "outdated", "插件落后于 npm 上的最新版");
-  assert.ok(/\/v0\.5\.0$/.test(view.latestUrl), "链接要指向新版本的 tag，不是当前版本：" + view.latestUrl);
-  const failed = updateView({ state: "available", version: "0.4.2" }, { version: null, error: { code: "NETWORK_UNREACHABLE", status: null } });
+  assert.ok(new RegExp("/v" + LATEST + "$").test(view.latestUrl), "链接要指向新版本的 tag，不是当前版本：" + view.latestUrl);
+  const failed = updateView({ state: "available", version: V }, { version: null, error: { code: "NETWORK_UNREACHABLE", status: null } });
   assert.equal(failed.latest, null, "查不到就没有「最新版本」这个东西");
   assert.equal(failed.latestUrl, null);
   assert.equal(failed.pluginState, "unknown");
