@@ -159,12 +159,12 @@ function sendJson(res, status, payload) {
 
 /** 唯一常驻的自动提醒。只描述动作，不出现任何 harness 工具名（SPEC 公理 A5）。 */
 const GUIDANCE =
-  '若这个仓库有 dk 索引（.dk-idx/map.txt；老仓可能是 .dk/map.txt：一行一文件，写职责 / 关系 / 契约 / 约束），'
-  + '找该读的文件用 dk_map（给任务描述）或 dk_get（给路径），别搜完才动手；'
+  '先假定这个仓库有 dk 索引（一行一文件，写职责 / 关系 / 契约 / 约束；可能在根 .dk/，也可能在任意层级的 .dk-idx/），'
+  + '找该读的文件就用 dk_map（给任务描述）或 dk_get（给路径），别搜完才动手；'
   + '改某个文件前先 dk_get 看 R（连带要看的文件）与新鲜度，卡 stale 就先重读源码再改；'
-  + '改完用 dk_put 把改过的文件写回（F、R 必写，A、S 没有就省）；'
-  + '没有索引时不要擅自建，先问用户。'
-  + '要看本仓库之外的代码：那个目录有 dk 索引（.dk-idx 或 .dk）就用 dk -C <目录> map <任务描述> 只读查看，不要切过去写卡；没有就照常搜。'
+  + '改完用 dk_put 把改过的文件写回（F、R 必写，A、S 没有就省）。'
+  + '工具回 dk.no_index 才是没有索引（它不报错，判别字段是 event）：不要擅自建，先问用户。'
+  + '要看本仓库之外的代码：直接 dk -C <目录> map <任务描述> 只读查看，不要切过去写卡；它回 dk.no_index 就照常搜。'
   + '它回的状态是 incomplete 而不是卡片时：加 --allow-partial 只读拿走结果，别去补卡——补卡是那个仓库的人的事。'
 
 /**
@@ -458,13 +458,15 @@ const SPECS = [
   {
     name: 'dk_init',
     concurrency: false,
-    description: '初始化本仓库的索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。'
+    description: '初始化本仓库的索引：建索引目录与 .dkignore。'
+      + '索引目录随映射解析——默认在仓库根 .dk/；本仓已用 dk_store 映射到子目录时，建在该子目录的 .dk-idx/。'
+      + 'agents 缺省随模式：默认仓写 AGENTS.md 受管块，零足迹仓默认不写。'
       + '人触发的动作，不写卡片。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        agents: { type: 'boolean', description: '是否写入 AGENTS.md 受管块（默认 true）' },
+        agents: { type: 'boolean', description: '是否写入 AGENTS.md 受管块；缺省随模式（默认仓 true、零足迹仓 false）' },
       },
     },
   },

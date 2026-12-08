@@ -149,7 +149,7 @@ Once installed (see [Install](#install)), run this from the root of the repo you
 
 ```bash
 cd <your-repo>
-dk init                                    # create .dk/ and .dkignore, append the managed block to AGENTS.md
+dk init                                    # create the index (default .dk/; mapped repos build in <subdir>/.dk-idx) and .dkignore, append the managed block to AGENTS.md
 dk sweep                                   # list files still missing a card (paths + machine traits only; no source)
 echo '{"entries":[{"path":"AGENTS.md","F":"project conventions + dk managed block"}]}' | dk put   # write a card; omit the file to read stdin
 dk map "fix the lock race when the session resumes"     # search cards by task; no arg gives the directory tree
@@ -190,7 +190,7 @@ One implementation, three shells (CLI / MCP / DSH plugin) over the NDJSON entry 
 
 | Tool | What it does | When |
 | --- | --- | --- |
-| `dk_init` | Create `.dk/` and `.dkignore`, write the AGENTS.md managed block | Once, human-triggered; writes no cards |
+| `dk_init` | Create the index dir and `.dkignore` (default `.dk/`; mapped repos build in `.dk-idx/`), write the AGENTS.md managed block | Once, human-triggered; writes no cards |
 | `dk_sweep` | List files still missing a card (paths + machine traits, no source) | Batch through a build-out |
 | `dk_map` | Search cards by task; no arg gives the directory tree | When finding which files to read; don't fall back to searching first |
 | `dk_get` | Full card by path, plus same-directory siblings and freshness | Known path — get it; before changing a file, check R and freshness |

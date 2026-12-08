@@ -90,7 +90,7 @@ const mcpSrc = read('crates/dk-core/src/mcp.rs');
 const instrCell = (mcpSrc.match(/"instructions": "((?:[^"\\]|\\.)*)"/) || [])[1];
 let mcpInstr = '';
 try { mcpInstr = instrCell ? JSON.parse('"' + instrCell + '"') : '' } catch { mcpInstr = '' }
-if (!mcpInstr || !/找该读的文件.*dk_map/.test(mcpInstr) || !/改某个文件前.*dk_get.*R.*新鲜度/.test(mcpInstr)) bad.push('mcp.rs 的 initialize.instructions 没写两个时机（检索 dk_map / 改前 dk_get 看 R 与新鲜度）');
+if (!mcpInstr || !/找该读的文件.*dk_map/.test(mcpInstr) || !/改某个文件前.*dk_get.*R.*新鲜度/.test(mcpInstr) || !/先假定/.test(mcpInstr) || !/dk\.no_index/.test(mcpInstr)) bad.push('mcp.rs 的 initialize.instructions 没写两个时机（检索 dk_map / 改前 dk_get 看 R 与新鲜度）与「先假定、以 dk.no_index 推翻」的判据');
 
 // 6. 每个 .md 都要在维护手册的文档地图里有一席之地，否则新增的文档没人知道它在哪一层
 const map = read('MAINTAINING.md');

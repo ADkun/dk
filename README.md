@@ -159,7 +159,7 @@ dk store list                                  # 查看映射
 
 ```bash
 cd <你的仓库>
-dk init                                    # 建 .dk/ 与 .dkignore，并往 AGENTS.md 追加受管块
+dk init                                    # 建索引（默认 .dk/；已映射到子目录则建在该子目录 .dk-idx/）与 .dkignore，往 AGENTS.md 追加受管块
 dk sweep                                   # 看还差哪些文件没建卡（只列路径与机器特征，不读源码）
 echo '{"entries":[{"path":"AGENTS.md","F":"项目约定与 dk 受管块"}]}' | dk put   # 写卡；省略文件读 stdin
 dk map "改会话恢复时的锁竞争"               # 按任务检索卡片，无参给目录树
@@ -200,7 +200,7 @@ dk check                                   # 全量体检；不干净时 exit 1�
 
 | 工具 | 干什么 | 何时用 |
 | --- | --- | --- |
-| `dk_init` | 建 `.dk/` 与 `.dkignore`，写 AGENTS.md 受管块 | 人触发一次，不写卡 |
+| `dk_init` | 建索引目录与 `.dkignore`（默认 `.dk/`；已映射到子目录则建在 `.dk-idx/`），写 AGENTS.md 受管块 | 人触发一次，不写卡 |
 | `dk_sweep` | 列出还没建卡的文件（路径 + 机器特征，不带源码） | 建库时按批推进 |
 | `dk_map` | 按任务描述检索卡片；无参给目录树 | 找该读的文件时（检索）；别搜完才动手 |
 | `dk_get` | 按路径取全卡，附同目录兄弟与新鲜度 | 已知路径就取；改某个文件前先看 R 与新鲜度 |

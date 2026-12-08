@@ -98,7 +98,7 @@ fn answer(store: &Store, req: &Value) -> Option<Value> {
             "protocolVersion": negotiate(req),
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "dk", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "本仓库有一份索引。找该读的文件用 dk_map 或 dk_get；改某个文件前先 dk_get 看 R 与新鲜度；改完用 dk_put 写回改过的文件。卡片是导航，源码仍是事实。",
+            "instructions": "先假定本仓库有 dk 索引（根 .dk/ 或任意层级的 .dk-idx/）。找该读的文件用 dk_map 或 dk_get；改某个文件前先 dk_get 看 R 与新鲜度；改完用 dk_put 写回改过的文件。工具回 dk.no_index 才是没有索引：不要擅自建，先问用户。卡片是导航，源码仍是事实。",
         })),
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({"tools": tool_specs()})),
@@ -159,11 +159,11 @@ fn tool_specs() -> Value {
     json!([
         {
             "name": "dk_init",
-            "description": "初始化本仓库的索引（建 .dk/ 与 .dkignore、写 AGENTS.md 受管块）。人触发的动作，不写卡片。",
+            "description": "初始化本仓库的索引：建索引目录与 .dkignore。索引目录随映射解析——默认在仓库根 .dk/；本仓已用 dk_store 映射到子目录时，建在该子目录的 .dk-idx/。agents 缺省随模式：默认仓写 AGENTS.md 受管块，零足迹仓默认不写。人触发的动作，不写卡片。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "agents": {"type": "boolean", "description": "是否写入 AGENTS.md 受管块（默认 true）"}
+                    "agents": {"type": "boolean", "description": "是否写入 AGENTS.md 受管块；缺省随模式（默认仓 true、零足迹仓 false）"}
                 },
                 "additionalProperties": false
             }

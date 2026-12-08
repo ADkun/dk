@@ -37,6 +37,9 @@ test('注册的 section 名、位次与正文', () => {
   // 两个时机必须分开写：检索时 dk_map 找该读的文件，改某个文件前先 dk_get 看 R 与新鲜度。
   assert.match(h.sections[0].text, /找该读的文件.*dk_map/)
   assert.match(h.sections[0].text, /改某个文件前.*dk_get.*R.*新鲜度/)
+  // 判据是工具的回答：索引可落在子目录 .dk-idx，磁盘上找不到 .dk/map.txt 不代表没有索引。
+  assert.match(h.sections[0].text, /先假定/)
+  assert.match(h.sections[0].text, /dk\.no_index/)
 })
 
 test('末尾带跨库读法：dk -C 只读查看，且不切过去写卡', () => {

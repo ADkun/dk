@@ -134,7 +134,10 @@ ok('只加一段', sections.length === 1, String(sections.length))
 ok('order = 11500', sections[0]?.order === 11500, String(sections[0]?.order))
 ok('不含 harness 工具名（read/write/edit/ask_user）',
   !/read|write|edit|ask_user/.test(sections[0]?.text.replace(/dk_\w+/g, '') || 'x'))
-ok('文案里点名 dk_map / dk_put', /dk_map/.test(sections[0]?.text || '') && /dk_put/.test(sections[0]?.text || ''))
+// 判据是工具的回答（event 字段），不是磁盘上有没有 .dk/map.txt：索引可落在子目录 .dk-idx（SPEC §2.2.1）。
+ok('文案先假定有索引、以 dk.no_index 推翻，并点名 dk_map / dk_put',
+  /先假定/.test(sections[0]?.text || '') && /dk\.no_index/.test(sections[0]?.text || '')
+  && /dk_map/.test(sections[0]?.text || '') && /dk_put/.test(sections[0]?.text || ''))
 ok('文案末尾带跨库读法（dk -C 只读、不切过去写卡）',
   /dk -C <目录> map/.test(sections[0]?.text || '') && /不要切过去写卡/.test(sections[0]?.text || ''))
 ok('提示词里的跨库命令也带 <任务描述>', /map <任务描述>/.test(sections[0]?.text || ''))
@@ -150,7 +153,8 @@ console.log('== 第三层：/dk SKILL（按需载入，命令必须与提示词�
 // 三层里只有 SKILL 是「用户明确要治理」时才到的位置，它写错等于强提醒写错。
 const skill = readFileSync(join(SELF, 'skills', 'dk', 'SKILL.md'), 'utf8')
 ok('SKILL 带同一条跨库读法', /dk -C <目录> map <任务描述>/.test(skill) && /不要切过去写卡/.test(skill))
-ok('SKILL 里建库前先问人（别在别人的仓库里 dk_init）', /先问用户要不要/.test(skill))
+ok('SKILL 先假定有索引、以 dk.no_index 推翻（不再拿磁盘上的 map.txt 当判据），建库前先问人',
+  /先假定/.test(skill) && /dk\.no_index/.test(skill) && /先问用户要不要/.test(skill) && !/若当前仓库有/.test(skill))
 // A5 管的是所有会进上下文的文案，不只是提示词：七条工具描述同样每次都在。
 const a5 = (s) => !/read|write|edit|ask_user/.test(String(s).replace(/dk_\w+/g, ''))
 ok('A5：七条工具描述都不含 harness 工具名', EXPECT.every(n => a5(tools.get(n).description || '')),
