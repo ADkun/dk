@@ -14,17 +14,22 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { binaryName, installBinary, probeBinary, releasePageUrl, targetTriple } from './lib/binary.mjs'
+import { binaryName, compareVersions, fetchLatestVersion, installBinary, parseVersion, probeBinary, releasePageUrl, targetTriple } from './lib/binary.mjs'
 
 export const name = 'dsh-dk'
 export const inject = ['tools']
 
 const DEFAULTS = { root: '', binary: 'dk', prompt: true, callTimeoutMs: 120000 }
 
-/** 插件包目录（含 index.js）与包版本：设置页路由的下载目标与版本都从这里取。 */
+/** 插件包目录（含 index.js）与包名/版本：设置页路由的下载目标与更新检查都从这里取。 */
 const PKG_DIR = (() => { try { return fileURLToPath(new URL('.', import.meta.url)) } catch { return '' } })()
+let PKG_NAME = 'dsh-dk'
 let PKG_VERSION = ''
-try { PKG_VERSION = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')).version || '' } catch { /* 打不进包时留空 */ }
+try {
+  const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'))
+  PKG_NAME = pkg.name || PKG_NAME
+  PKG_VERSION = pkg.version || ''
+} catch { /* 打不进包时留空 */ }
 
 /** 设置页展示用的下载信息：官方 Release 页面、资产名、手动放置路径（经 /binary 与 /binary/install 一并下发）。 */
 function downloadInfo() {
@@ -39,6 +44,64 @@ function downloadInfo() {
       vendorDir: join(PKG_DIR, 'vendor'),
       binaryPath: join(PKG_DIR, 'vendor', binaryName()),
     },
+  }
+}
+
+// --- 更新检查 ---------------------------------------------------------------
+// 两轴分开看，别揉成一句「有新版本」：
+//   binary —— 探测到的二进制版本 vs 插件自带版本（落后就该刷新，这一步插件自己能做）
+//   plugin —— 插件版本 vs npm 上的最新发布（落后只能升级插件本身；二进制不跨版本下，
+//             插件与 dk 的 NDJSON 协议必须同版本，见 package/README.md「下载来源」）
+const LATEST_TTL_MS = 10 * 60 * 1000
+const LATEST_TTL_ERROR_MS = 60 * 1000
+let latestCache = null
+let latestInFlight = null
+
+/**
+ * npm 上的最新发布版本（带缓存：每次进设置页都会问一次，别把 registry 当心跳打）。
+ * 查不到不抛：降级成「不知道」+ 原因码，由界面说清「这次没查到」，不让它冒充「已是最新」。
+ * 同一刻只外呼一次（多标签、StrictMode 双跑 effect、连点「重新检测」都不会放大成 N 次请求）。
+ */
+async function latestPublished(force) {
+  const ttl = latestCache && latestCache.value.error ? LATEST_TTL_ERROR_MS : LATEST_TTL_MS
+  if (!force && latestCache && Date.now() - latestCache.at < ttl) return latestCache.value
+  if (latestInFlight) return latestInFlight
+  latestInFlight = (async () => {
+    let value
+    try {
+      const found = await fetchLatestVersion({
+        packageName: PKG_NAME,
+        registry: process.env.DK_REGISTRY || undefined,
+        connectTimeoutMs: 6000,
+        idleTimeoutMs: 8000,
+        totalTimeoutMs: 12000,
+      })
+      value = { version: found.version, error: null }
+    } catch (error) {
+      // 只回码与 HTTP 状态：文案归界面（中英各一份），别把中文句子混进英文界面。
+      value = { version: null, error: { code: (error && error.code) || 'UNREACHABLE', status: (error && error.status) || null } }
+    }
+    latestCache = { at: Date.now(), value }
+    return value
+  })().finally(() => { latestInFlight = null })
+  return latestInFlight
+}
+
+/**
+ * 设置页的更新视图：两轴各给一个状态，界面照状态说人话。
+ * 「解析不出版本号」和「版本相同」必须分开：前者只说 unknown，绝不落到「已是最新」。
+ */
+export function updateView(status, latest) {
+  const current = status && status.state === 'available' ? status.version : null
+  const cmpBinary = parseVersion(current) && parseVersion(PKG_VERSION) ? compareVersions(current, PKG_VERSION) : null
+  return {
+    current: current,
+    pkg: PKG_VERSION,
+    latest: latest.error ? null : latest.version,
+    latestUrl: latest.error ? null : releasePageUrl(latest.version),
+    binaryState: cmpBinary === null ? 'unknown' : cmpBinary < 0 ? 'outdated' : cmpBinary > 0 ? 'ahead' : 'current',
+    pluginState: !latest.error && parseVersion(PKG_VERSION) ? (compareVersions(PKG_VERSION, latest.version) < 0 ? 'outdated' : 'current') : 'unknown',
+    error: latest.error,
   }
 }
 
@@ -607,6 +670,12 @@ export function apply(ctx, config) {
       if (route === '/binary' && method === 'GET') {
         return sendJson(res, 200, Object.assign({ ok: true, status: await probeBinary(cfg.binary, { pkgRoot: PKG_DIR }) }, downloadInfo()))
       }
+      if (route === '/binary/update' && method === 'GET') {
+        // 单独一条：/binary 要立刻画出来，查 registry 慢的时候不能拖住整张卡片。
+        const status = await probeBinary(cfg.binary, { pkgRoot: PKG_DIR })
+        const latest = await latestPublished(url.searchParams.get('force') === '1')
+        return sendJson(res, 200, { ok: true, update: updateView(status, latest) })
+      }
       if (route === '/binary/progress' && method === 'GET') {
         return sendJson(res, 200, { ok: true, progress: installJob ? installJob.state : { running: false } })
       }
@@ -619,6 +688,9 @@ export function apply(ctx, config) {
             ok: true,
             installed: { path: installed.path, version: installed.version, bytes: installed.bytes, verified: installed.verified, via: installed.via },
             status: out.status,
+            // 装完顺手把更新视图回给设置页——只取缓存，绝不在这条路上现查 registry：
+            // 二进制已经落盘了，再让「装好了」等一个无关的网络请求，用户只会看到进度条还在转。
+            update: latestCache ? updateView(out.status, latestCache.value) : null,
           }, downloadInfo()))
         } catch (error) {
           const code = (error && error.code) || 'UNKNOWN'

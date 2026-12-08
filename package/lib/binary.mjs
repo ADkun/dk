@@ -47,6 +47,35 @@ export function releasePageUrl(version) {
 }
 
 /**
+ * 从一段文本里取版本号 [major, minor, patch]；解析不出返回 null（`dk --version` 输出形如「dk 0.4.2」）。
+ * v 前缀要认：「v0.4.2」里 v 与 0 都是词字符，\b 落不出边界，早先那条 /\bd+\.\d+\.\d+\b/
+ * 会把 v 前缀的版本判成「没有版本号」，再被下游当成「版本相等」——界面就会对着一个不认识的二进制说「已是最新」。
+ */
+export function parseVersion(value) {
+  const m = /v?(\d+)\.(\d+)\.(\d+)\b/.exec(String(value === null || value === undefined ? "" : value));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/**
+ * 版本比较：a<b 返回 -1，相等 0，a>b 返回 1（按数字比，0.4.10 > 0.4.9）。
+ * 不区分预发布（0.5.0-rc.1 按 0.5.0 比）——registry 的 latest 标签本来就不指向预发布。
+ * **解析不出时返回 0**（0 同时代表「相等」和「不知道」），所以调用方必须先自己 parseVersion 判一次，
+ * 不许把 0 直接当成「确实一样」。
+ */
+export function compareVersions(a, b) {
+  const pa = parseVersion(a), pb = parseVersion(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+  return 0;
+}
+
+/**
+ * npm 上的发布渠道。插件版本就从这里安装（`npm i dsh-dk`），所以「有没有新版」也问这里：
+ * GitHub Release 是同一次发布的资产，npm 的 latest 标签才是用户装得到的那一个。
+ */
+export const REGISTRY = "https://registry.npmjs.org/";
+
+/**
  * 按 index.js 的 resolveBinary 同一顺序列出候选（只列路径与来源，不判存在）：
  * 显式 pref(≠'dk') → 只用它；否则 target/release、target/debug、vendor、PATH。
  * pkgRoot = 插件 package 目录（含 index.js）；target 在它的上一级（dk 源码仓库根）。
@@ -93,8 +122,8 @@ function tryVersion(bin, timeoutMs) {
     child.on("exit", (code) => {
       clearTimeout(timer);
       const text = (out || err).trim();
-      const m = text.match(/\b(\d+\.\d+\.\d+)\b/);
-      if (code === 0) finish({ state: "available", version: m ? m[1] : (text.split("\n")[0] || null) });
+      const found = parseVersion(text);
+      if (code === 0) finish({ state: "available", version: found ? found.join(".") : (text.split("\n")[0] || null) });
       else finish({ state: "not-executable", detail: "exit " + code + (text ? ": " + text.slice(0, 200) : "") });
     });
   });
@@ -291,6 +320,98 @@ export function probeProxyPort(host, port, timeoutMs = 1500) {
     socket.once("connect", () => finish(true));
     socket.once("error", () => finish(false));
   });
+}
+
+/**
+ * 选线路：探测系统代理（环境变量 > 注册表）→ NO_PROXY / SOCKS 判定 → 端口连通性。
+ * 下载二进制与查最新版本共用这一套口径：怎么走进网络只有这一个定义处。
+ * 返回 { proxy, raw, proxyDetected, proxyReachable, socksDetected, noProxyBypassed }；proxy 为 null = 直连。
+ */
+async function resolveRoute(base, deps, log) {
+  const detectFn = deps.detectProxySettings || detectProxySettings;
+  const probeFn = deps.probeProxyPort || probeProxyPort;
+  const settings = detectFn() || { source: "none" };
+  const route = { proxy: null, raw: "", proxyDetected: false, proxyReachable: false, socksDetected: false, noProxyBypassed: false };
+  if (!(settings.source && settings.source !== "none" && settings.host && settings.port)) return route;
+  route.proxyDetected = true;
+  route.raw = settings.raw || settings.host + ":" + settings.port;
+  let targetHost = "";
+  try { targetHost = new URL(base).hostname; } catch { /* base 非法时留空，照常探测 */ }
+  // NO_PROXY 先判：目标本就该直连，与代理类型无关（即使是 SOCKS 也不该报「不支持」）。
+  if (targetHost && hostMatchesNoProxy(targetHost, settings.override)) {
+    route.noProxyBypassed = true;
+    log("目标主机 " + targetHost + " 命中 NO_PROXY/ProxyOverride，改直连");
+    return route;
+  }
+  const scheme = String(settings.scheme || "").toLowerCase();
+  if (scheme.startsWith("socks")) {
+    route.socksDetected = true;
+    log("检测到 SOCKS 代理 " + route.raw + "，本插件不支持 SOCKS，改直连");
+    return route;
+  }
+  route.proxyReachable = await probeFn(settings.host, settings.port);
+  if (route.proxyReachable) {
+    route.proxy = { host: settings.host, port: settings.port, scheme: scheme, user: settings.user || "", pass: settings.pass || "" };
+    log("检测到系统代理 " + route.raw + "，经代理访问");
+  } else {
+    log("检测到系统代理 " + route.raw + "，但端口连不上，改直连");
+  }
+  return route;
+}
+
+/**
+ * 查 npm 上 dsh-dk 的最新发布版本（registry 的 latest 标签），代理优先、直连兜底。
+ * 返回 { version, source, url }；查不到抛带 code 的 BinaryError —— 调用方把它降级成「无法检查更新」，
+ * 因为「查不到」不等于「没有更新」。options.registry 可换基址（镜像 / 测试）。
+ */
+export async function fetchLatestVersion(options = {}) {
+  const name = options.packageName || "dsh-dk";
+  const deps = options.deps || {};
+  const get = deps.getBuffer || getBuffer;
+  const log = typeof options.log === "function" ? options.log : () => {};
+  const registry = String(options.registry || REGISTRY).replace(/\/+$/, "") + "/";
+  const url = registry + encodeURIComponent(name) + "/latest";
+  const netOpts = {
+    connectTimeoutMs: options.connectTimeoutMs || 15000,
+    idleTimeoutMs: options.idleTimeoutMs || 30000,
+    totalTimeoutMs: options.totalTimeoutMs || 60000,
+  };
+  const route = await resolveRoute(url, deps, log);
+  async function once(useProxy) {
+    const res = await get(url, Object.assign({ proxy: useProxy ? route.proxy : null }, netOpts));
+    if (res.statusCode === 404) throw binaryError("PACKAGE_NOT_FOUND", name + " 还没有发布到 npm（" + url + " 返回 404）", [], { status: 404 });
+    if (res.statusCode !== 200) {
+      // 码与下载那条路同一套（401/403 → HTTP_FORBIDDEN，407 → 代理认证，429 → 限流，5xx → 服务端），
+      // 只是不带 remedies：查个版本号不需要「手动下载」那套替代方案，文案由设置页按码本地化。
+      const code = res.statusCode === 401 || res.statusCode === 403 ? "HTTP_FORBIDDEN"
+        : res.statusCode === 407 ? "PROXY_AUTH_REQUIRED"
+        : res.statusCode === 429 ? "RATE_LIMITED"
+        : res.statusCode >= 500 && res.statusCode < 600 ? "SERVER_ERROR"
+        : "HTTP_ERROR";
+      throw binaryError(code, "npm registry 返回 HTTP " + res.statusCode, [], { status: res.statusCode });
+    }
+    let doc = null;
+    try { doc = JSON.parse(res.body.toString("utf8")); } catch (e) { throw binaryError("BAD_RESPONSE", "npm registry 回的不是 JSON", [], { cause: fmtErr(e) }); }
+    const parsed = parseVersion(doc && doc.version);
+    if (!parsed) throw binaryError("BAD_RESPONSE", "npm registry 没给出可解析的版本号（" + JSON.stringify(doc && doc.version) + "）", []);
+    return { version: parsed.join("."), source: "registry", url: url };
+  }
+  let proxyFailure = null;
+  if (route.proxy) {
+    try { return await once(true); } catch (e) { if (isBinaryError(e)) throw e; proxyFailure = e; }
+  }
+  try {
+    return await once(false);
+  } catch (e) {
+    if (isBinaryError(e)) throw e;
+    // 代理要认证是最可修的原因，别被「连不上 registry」盖掉（与下载那条路的定性一致）。
+    if (proxyFailure && proxyFailure.netKind === "proxy-auth") {
+      throw binaryError("PROXY_AUTH_REQUIRED", "系统代理需要认证：HTTP 407", [], { cause: fmtErr(proxyFailure) });
+    }
+    throw binaryError("NETWORK_UNREACHABLE", "无法连接 npm registry（网络受限或被拦截）", [], {
+      cause: fmtErr(e) + (proxyFailure ? "；经代理：" + fmtErr(proxyFailure) : ""),
+    });
+  }
 }
 
 /** 组 CONNECT 请求；代理带凭据时加 Proxy-Authorization: Basic（base64(user:pass)）。 */
@@ -688,8 +809,6 @@ async function doInstallBinary(options) {
   const idleTimeoutMs = opts.idleTimeoutMs || 30000;
   const totalTimeoutMs = opts.totalTimeoutMs || 180000;
   const deps = opts.deps || {};
-  const detectFn = deps.detectProxySettings || detectProxySettings;
-  const probeFn = deps.probeProxyPort || probeProxyPort;
   const get = deps.getBuffer || getBuffer;
 
   const triple = targetTriple();
@@ -707,36 +826,14 @@ async function doInstallBinary(options) {
   const manualPath = join(destDir, name);
   const ctx = { version: version, zipName: zipName, manualPath: manualPath, vendorDir: destDir, releasePage: releasePageUrl(version), proxyRaw: "" };
 
-  // 1) 代理探测（环境变量 > 注册表），再用 node:net 探端口是否可连。
-  const settings = detectFn() || { source: "none" };
-  let targetHost = "";
-  try { targetHost = new URL(base).hostname; } catch { /* baseUrl 非法时留空，照常探测 */ }
-  let proxy = null;
-  let proxyDetected = false;
-  let proxyReachable = false;
-  let socksDetected = false;
-  let noProxyBypassed = false;
-  if (settings.source && settings.source !== "none" && settings.host && settings.port) {
-    proxyDetected = true;
-    ctx.proxyRaw = settings.raw || settings.host + ":" + settings.port;
-    const scheme = String(settings.scheme || "").toLowerCase();
-    // NO_PROXY 先判：目标本就该直连，与代理类型无关（即使是 SOCKS 也不该报「不支持」）。
-    if (targetHost && hostMatchesNoProxy(targetHost, settings.override)) {
-      noProxyBypassed = true;
-      log("目标主机 " + targetHost + " 命中 NO_PROXY/ProxyOverride，改直连");
-    } else if (scheme.startsWith("socks")) {
-      socksDetected = true;
-      log("检测到 SOCKS 代理 " + ctx.proxyRaw + "，本插件不支持 SOCKS，改直连");
-    } else {
-      proxyReachable = await probeFn(settings.host, settings.port);
-      if (proxyReachable) {
-        proxy = { host: settings.host, port: settings.port, scheme: scheme, user: settings.user || "", pass: settings.pass || "" };
-        log("检测到系统代理 " + ctx.proxyRaw + "，经代理下载");
-      } else {
-        log("检测到系统代理 " + ctx.proxyRaw + "，但端口连不上，改直连");
-      }
-    }
-  }
+  // 1) 线路：代理探测 → NO_PROXY / SOCKS 判定 → 端口连通性（见 resolveRoute，与查版本同一套）。
+  const route = await resolveRoute(base, deps, log);
+  const proxy = route.proxy;
+  const proxyDetected = route.proxyDetected;
+  const proxyReachable = route.proxyReachable;
+  const socksDetected = route.socksDetected;
+  const noProxyBypassed = route.noProxyBypassed;
+  ctx.proxyRaw = route.raw;
 
   const netOpts = { connectTimeoutMs: connectTimeoutMs, idleTimeoutMs: idleTimeoutMs, totalTimeoutMs: totalTimeoutMs };
 

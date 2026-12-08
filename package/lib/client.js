@@ -63,7 +63,22 @@ window.__ModuleLoader__.load({
 			binaryManualTitle: "Manual download (fallback)",
 			binaryManualRelease: "Open the official release page",
 			binaryManualPlace: "Unzip and place it here:",
-			binaryManualRefreshHint: "Placed it yourself? Click \u201cRe-check\u201d above."
+			binaryManualRefreshHint: "Placed it yourself? Click \u201cRe-check\u201d above.",
+			updateChecking: "Checking for updates\u2026",
+			updateCurrent: "Up to date (v{v})",
+			updateBinaryOutdated: "The binary is v{current}, older than the plugin\u2019s v{pkg}.",
+			updateBinaryButton: "Update to v{v}",
+			updateBinaryAhead: "The binary is v{current}, ahead of the plugin\u2019s v{pkg} (source build or pre-release).",
+			updatePluginAvailable: "New dsh-dk release: v{latest} (you have v{pkg})",
+			updatePluginHow: "Update dsh-dk in the plugin manager, then reopen this page.",
+			updatePluginPage: "See the v{latest} release",
+			updateCheckFailed: "Could not check for a newer release, so only the plugin\u2019s v{pkg} was compared: {reason}.",
+			updateCheckUnavailable: "Could not check for updates \u2014 click \u201cRe-check\u201d to try again.",
+			updateFailNotPublished: "dsh-dk is not published on npm yet",
+			updateFailHttp: "the registry answered HTTP {status}",
+			updateFailProxyAuth: "the system proxy needs credentials (HTTP 407)",
+			updateFailNetwork: "cannot reach the registry (offline or blocked)",
+			updateFailBadResponse: "the registry returned an unreadable version"
 		};
 		const zh = {
 			title: "dk 仓库索引",
@@ -120,7 +135,22 @@ window.__ModuleLoader__.load({
 			binaryManualTitle: "手动下载（备用）",
 			binaryManualRelease: "打开官方 Release 页面",
 			binaryManualPlace: "解压后放到这里：",
-			binaryManualRefreshHint: "已自己放好？点上方的「重新检测」。"
+			binaryManualRefreshHint: "已自己放好？点上方的「重新检测」。",
+			updateChecking: "检查更新中\u2026",
+			updateCurrent: "已是最新（v{v}）",
+			updateBinaryOutdated: "二进制是 v{current}，落后于插件的 v{pkg}。",
+			updateBinaryButton: "更新到 v{v}",
+			updateBinaryAhead: "二进制是 v{current}，高于插件的 v{pkg}（自建或预发布）。",
+			updatePluginAvailable: "插件有新版本 v{latest}（当前 v{pkg}）",
+			updatePluginHow: "在插件管理器里更新 dsh-dk，再重开本页。",
+			updatePluginPage: "看 v{latest} 的发布页",
+			updateCheckFailed: "没查到最新版本，只能与插件版本 v{pkg} 比较：{reason}。",
+			updateCheckUnavailable: "暂时没能检查更新，点「重新检测」重试。",
+			updateFailNotPublished: "dsh-dk 还没发布到 npm",
+			updateFailHttp: "registry 返回 HTTP {status}",
+			updateFailProxyAuth: "系统代理需要认证（HTTP 407）",
+			updateFailNetwork: "连不上 registry（离线或被拦截）",
+			updateFailBadResponse: "registry 回的版本号读不懂"
 		};
 		//#endregion
 
@@ -149,6 +179,7 @@ window.__ModuleLoader__.load({
 		const BINARY_ROUTE = "/api/dsh-dk/binary";
 		const INSTALL_ROUTE = "/api/dsh-dk/binary/install";
 		const PROGRESS_ROUTE = "/api/dsh-dk/binary/progress";
+		const UPDATE_ROUTE = "/api/dsh-dk/binary/update";
 
 		const styles = {
 			root: { display: "flex", flexDirection: "column", gap: "10px" },
@@ -411,6 +442,77 @@ window.__ModuleLoader__.load({
 			return (v / (1024 * 1024)).toFixed(1) + " MB";
 		}
 
+		// 文案里的版本号用 {pkg} / {current} / {latest} 占位：拼字符串会把词序写死在中英各一份里。
+		function fill(template, vars) {
+			const values = vars || {};
+			return String(template === undefined || template === null ? "" : template).replace(/\{(\w+)\}/g, function (whole, key) {
+				return values[key] === undefined || values[key] === null ? whole : String(values[key]);
+			});
+		}
+
+		// 服务端只回错误码与 HTTP 状态（它是给多处消费者看的），句子归这里：否则英文界面会嵌一句中文。
+		const FAIL_REASON = {
+			PACKAGE_NOT_FOUND: "updateFailNotPublished",
+			HTTP_FORBIDDEN: "updateFailHttp",
+			RATE_LIMITED: "updateFailHttp",
+			SERVER_ERROR: "updateFailHttp",
+			HTTP_ERROR: "updateFailHttp",
+			PROXY_AUTH_REQUIRED: "updateFailProxyAuth",
+			NETWORK_UNREACHABLE: "updateFailNetwork",
+			UNREACHABLE: "updateFailNetwork",
+			BAD_RESPONSE: "updateFailBadResponse",
+		};
+		function reasonOf(t, error) {
+			const err = error || {};
+			const key = FAIL_REASON[err.code];
+			if (!key) return String(err.code || "");
+			return fill(t(key), { status: err.status === null || err.status === undefined ? "?" : err.status });
+		}
+
+		// 更新行：每个状态只说一次——能用插件自己修的（二进制落后）给按钮，修不了的（插件落后）给去处。
+		// 与组件状态无关的纯渲染，单独成函数：逐状态可测，组件里也不用堆一屏三元。
+		function updateLines(props) {
+			const t = props.t || ((k) => k);
+			const h = props.h;
+			const update = props.update || {};
+			const release = props.release || {};
+			const out = [];
+			if (update.status === "checking") out.push(h("div", { key: "checking", style: styles.hint }, t("updateChecking")));
+			// 整条请求失败也得说话：沉默会让人以为这张卡片压根没有更新检查。
+			if (update.status === "failed") out.push(h("div", { key: "unavailable", style: styles.hint }, t("updateCheckUnavailable")));
+			const upd = update.status === "ready" ? update.value || {} : null;
+			if (!upd || !upd.pkg) return out;
+			if (upd.pluginState === "outdated") {
+				out.push(h("div", { key: "plugin", style: styles.field },
+					h("div", { style: styles.kvVal }, fill(t("updatePluginAvailable"), { latest: upd.latest, pkg: upd.pkg })),
+					h("div", { style: styles.hint },
+						fill(t("updatePluginHow")),
+						upd.latestUrl || release.pageUrl ? " \u00b7 " : null,
+						// 指向「新版本」的发布页，不是当前版本的 tag 页。
+						upd.latestUrl || release.pageUrl
+							? h("a", { href: upd.latestUrl || release.pageUrl, target: "_blank", rel: "noreferrer", style: linkStyle }, fill(t("updatePluginPage"), { latest: upd.latest }))
+							: null)));
+			}
+			if (props.available && upd.binaryState === "outdated") {
+				out.push(h("div", { key: "binary", style: styles.actions },
+					h("span", { style: styles.hint }, fill(t("updateBinaryOutdated"), { current: upd.current, pkg: upd.pkg })),
+					h("button", {
+						type: "button",
+						disabled: !!props.busy,
+						style: Object.assign({}, styles.btn, styles.ghost, props.busy ? { opacity: 0.5, cursor: "default" } : {}),
+						onClick: props.onInstall
+					}, fill(t("updateBinaryButton"), { v: upd.pkg }))));
+			} else if (props.available && upd.binaryState === "ahead") {
+				out.push(h("div", { key: "ahead", style: styles.hint }, fill(t("updateBinaryAhead"), { current: upd.current, pkg: upd.pkg })));
+			} else if (props.available && upd.binaryState === "current" && upd.pluginState === "current") {
+				out.push(h("div", { key: "current", style: styles.ok }, fill(t("updateCurrent"), { v: upd.pkg })));
+			}
+			if (upd.error) {
+				out.push(h("div", { key: "error", style: styles.hint }, fill(t("updateCheckFailed"), { reason: reasonOf(t, upd.error), pkg: upd.pkg })));
+			}
+			return out;
+		}
+
 		function CopyButton(props) {
 			const t = props.t || ((k) => k);
 			const [done, setDone] = React.useState(false);
@@ -488,6 +590,23 @@ window.__ModuleLoader__.load({
 			}, []);
 			React.useEffect(() => load(), [load]);
 
+			// 更新检查另起一条：进设置页就自动问一次（服务端缓存 10 分钟），慢也不拖住上面那张卡。
+			// 两轴：二进制落后于插件（点一下就换掉，插件自己能做）/ 插件有新发布（只能去升级插件）。
+			const [update, setUpdate] = React.useState({ status: "idle" });
+			const checkUpdate = React.useCallback((force) => {
+				let alive = true;
+				setUpdate({ status: "checking" });
+				fetch(UPDATE_ROUTE + (force ? "?force=1" : ""), { headers: { accept: "application/json" } })
+					.then((r) => r.json())
+					.then((payload) => {
+						if (!alive) return;
+						setUpdate(payload && payload.update ? { status: "ready", value: payload.update } : { status: "failed" });
+					})
+					.catch(() => { if (alive) setUpdate({ status: "failed" }); });
+				return () => { alive = false; };
+			}, []);
+			React.useEffect(() => checkUpdate(false), [checkUpdate]);
+
 			function stopPolling() {
 				if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
 			}
@@ -522,6 +641,7 @@ window.__ModuleLoader__.load({
 						if (out.ok) {
 							setState({ status: "ready", value: p });
 							setMessage(t("binaryDownloaded"));
+							if (p && p.update) setUpdate({ status: "ready", value: p.update });
 							if (p && p.installed && p.installed.path) persist(p.installed.path);
 						} else {
 							const err = (p && p.error) || {};
@@ -555,6 +675,7 @@ window.__ModuleLoader__.load({
 				st.version ? h("div", { key: "v", style: styles.kv }, h("span", { style: styles.kvKey }, t("binaryVersion")), h("span", { style: styles.kvVal }, String(st.version))) : null,
 				st.source ? h("div", { key: "s", style: styles.kv }, h("span", { style: styles.kvKey }, t("binarySource")), h("span", { style: styles.kvVal }, sourceLabel(t, st.source))) : null
 			];
+			const updateRows = updateLines({ t: t, h: h, update: update, available: available, release: release, busy: busy, onInstall: install });
 			const viaLabel = progress.via === "proxy" ? t("binaryViaProxy") : progress.via === "direct" ? t("binaryViaDirect") : "";
 			const bytes = progress.total ? formatBytes(progress.downloaded) + " / " + formatBytes(progress.total) : (progress.downloaded ? formatBytes(progress.downloaded) : "");
 			const progressLine = busy ? h("div", { style: styles.note }, t("binaryDownloading") + (viaLabel ? "（" + viaLabel + "，较慢）" : "") + (bytes ? "  " + bytes : "")) : null;
@@ -562,9 +683,10 @@ window.__ModuleLoader__.load({
 				h("div", { style: styles.hint }, t("binarySectionDesc")),
 				h("div", { style: styles.grid }, rows),
 				available ? null : h("div", { style: styles.err }, t("binaryUnavailableHint")),
+				updateRows.length ? h("div", { style: styles.grid }, updateRows) : null,
 				h("div", { style: styles.actions },
 					available ? null : h("button", { type: "button", disabled: busy, style: Object.assign({}, styles.btn, styles.primary, busy ? { opacity: 0.5, cursor: "default" } : {}), onClick: install }, busy ? t("binaryDownloading") : t("binaryDownload")),
-					h("button", { type: "button", disabled: busy, style: Object.assign({}, styles.btn, styles.ghost, busy ? { opacity: 0.5 } : {}), onClick: load }, t("binaryRefresh"))),
+					h("button", { type: "button", disabled: busy, style: Object.assign({}, styles.btn, styles.ghost, busy ? { opacity: 0.5 } : {}), onClick: () => { load(); checkUpdate(true); } }, t("binaryRefresh"))),
 				progressLine,
 				error ? h("div", { style: styles.field },
 					h("div", { style: styles.err }, t("binaryErrorTitle") + "：" + error.message + (error.code ? "（" + error.code + "）" : "")),
@@ -664,6 +786,7 @@ window.__ModuleLoader__.load({
 		exports.NS = NS;
 		exports.apply = apply;
 		exports.inject = inject;
+		exports.updateLines = updateLines;
 		return module.exports;
 	}
 });

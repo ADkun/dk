@@ -9,12 +9,15 @@ import { fileURLToPath } from "node:url";
 
 import {
   binaryName,
+  compareVersions,
   detectProxySettings,
   extractZipEntry,
+  fetchLatestVersion,
   hostMatchesNoProxy,
   installBinary,
   openProxyTunnel,
   parseProxyUrl,
+  parseVersion,
   parseSums,
   probeBinary,
   probeProxyPort,
@@ -341,9 +344,92 @@ test("probeProxyPort：能连 true、关闭后的端口 false", async () => {
   assert.equal(okFalse, false);
 });
 
+// --- 更新检查：版本比较 + npm registry ----------------------------------------
+
+test("update-1 parseVersion / compareVersions：按数字比（0.4.10 > 0.4.9），解析不出的不比大小", () => {
+  assert.deepEqual(parseVersion("dk 0.4.2"), [0, 4, 2]);
+  assert.equal(parseVersion("no version here"), null);
+  assert.equal(compareVersions("0.4.9", "0.4.10"), -1, "字符串比会把 0.4.10 判成更小");
+  assert.equal(compareVersions("0.4.10", "0.4.9"), 1);
+  // v 前缀必须真解析出来：认不出时下游会拿到 compareVersions 的 0，把它当「版本相同」。
+  assert.deepEqual(parseVersion("v0.4.2"), [0, 4, 2], "v 与数字都是词字符，\\b 落不出边界");
+  assert.deepEqual(parseVersion("dk v0.4.2"), [0, 4, 2]);
+  assert.equal(compareVersions("v0.4.2", "0.4.2"), 0);
+  assert.equal(compareVersions("1.0.0", "0.9.9"), 1);
+  assert.equal(compareVersions(null, "0.4.2"), 0, "一侧解析不出时不比大小");
+});
+
+test("update-1b updateView：版本号读不懂只说 unknown，绝不许落到「已是最新」", async () => {
+  const { updateView } = await import("../index.js");
+  const latest = { version: "0.5.0", error: null };
+  assert.equal(updateView({ state: "available", version: "dev" }, latest).binaryState, "unknown");
+  assert.equal(updateView({ state: "missing" }, latest).binaryState, "unknown");
+  assert.equal(updateView({ state: "available", version: "v0.4.2" }, latest).binaryState, "current");
+  assert.equal(updateView({ state: "available", version: "0.4.1" }, latest).binaryState, "outdated");
+  assert.equal(updateView({ state: "available", version: "0.6.0" }, latest).binaryState, "ahead");
+  const view = updateView({ state: "available", version: "0.4.2" }, { version: "0.5.0", error: null });
+  assert.equal(view.pluginState, "outdated", "插件落后于 npm 上的最新版");
+  assert.ok(/\/v0\.5\.0$/.test(view.latestUrl), "链接要指向新版本的 tag，不是当前版本：" + view.latestUrl);
+  const failed = updateView({ state: "available", version: "0.4.2" }, { version: null, error: { code: "NETWORK_UNREACHABLE", status: null } });
+  assert.equal(failed.latest, null, "查不到就没有「最新版本」这个东西");
+  assert.equal(failed.latestUrl, null);
+  assert.equal(failed.pluginState, "unknown");
+});
+
+const registryDeps = (impl) => ({
+  detectProxySettings: () => ({ source: "none" }),
+  probeProxyPort: async () => false,
+  getBuffer: impl,
+});
+
+test("update-2 fetchLatestVersion：取 registry 的 latest 标签；404 / 坏 JSON / 连不上各有 code", async () => {
+  const seen = [];
+  const ok = await fetchLatestVersion({
+    registry: "http://127.0.0.1:9/",
+    deps: registryDeps(async (url) => {
+      seen.push(url);
+      return { statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({ name: "dsh-dk", version: "0.5.1" })) };
+    }),
+  });
+  assert.deepEqual(ok, { version: "0.5.1", source: "registry", url: "http://127.0.0.1:9/dsh-dk/latest" });
+  assert.equal(seen[0], "http://127.0.0.1:9/dsh-dk/latest");
+
+  await assert.rejects(fetchLatestVersion({ deps: registryDeps(async () => ({ statusCode: 404, headers: {}, body: Buffer.from("") })) }), (e) => {
+    assert.equal(e.code, "PACKAGE_NOT_FOUND");
+    return true;
+  });
+
+  await assert.rejects(fetchLatestVersion({ deps: registryDeps(async () => ({ statusCode: 200, headers: {}, body: Buffer.from("not json") })) }), (e) => {
+    assert.equal(e.code, "BAD_RESPONSE");
+    return true;
+  });
+
+  await assert.rejects(fetchLatestVersion({ deps: registryDeps(async () => { throw Object.assign(new Error("connect ECONNREFUSED"), { netKind: "connect" }); }) }), (e) => {
+    assert.equal(e.code, "NETWORK_UNREACHABLE");
+    return true;
+  });
+});
+
+test("update-3 fetchLatestVersion：代理可连就先用代理，失败再直连兜底", async () => {
+  const seen = [];
+  const deps = {
+    detectProxySettings: () => ({ source: "registry", host: "127.0.0.1", port: 7890, raw: "127.0.0.1:7890", scheme: "http", override: "" }),
+    probeProxyPort: async () => true,
+    getBuffer: async (url, opts) => {
+      seen.push(opts && opts.proxy ? "proxy" : "direct");
+      if (opts && opts.proxy) throw Object.assign(new Error("proxy down"), { netKind: "connect" });
+      return { statusCode: 200, headers: {}, body: Buffer.from(JSON.stringify({ version: "0.6.0" })) };
+    },
+  };
+  const got = await fetchLatestVersion({ deps });
+  assert.equal(got.version, "0.6.0");
+  assert.deepEqual(seen, ["proxy", "direct"], "代理失败必须降级直连");
+});
+
 // --- 设置页路由 -------------------------------------------------------------
 
-test("路由：GET /binary 返回探测结果 + 下载信息、未知子路由 404、跨站 Host 403", async () => {
+/** 装上插件、拿回设置页路由的 handler（同源栅栏与真实 ctx 形状都照 e2e 的最小替身）。 */
+async function mountRoutes() {
   const mod = await import("../index.js");
   const captured = { handler: null };
   const systemPrompt = { section: () => () => {} };
@@ -368,15 +454,20 @@ test("路由：GET /binary 返回探测结果 + 下载信息、未知子路由 4
     tools: { register() { return () => {}; } },
   };
   mod.apply(ctx, { binary: "dk" });
-  assert.equal(typeof captured.handler, "function", "webServer 路由应已注册");
+  return captured.handler;
+}
 
-  const call = (req) =>
-    new Promise((resolve) => {
-      const res = { statusCode: 0, headers: {}, body: "", writeHead(s, h) { this.statusCode = s; if (h) this.headers = h; }, end(b) { this.body = b; resolve(this); } };
-      captured.handler(req, res);
-    });
+const call = (handler, req) =>
+  new Promise((resolve) => {
+    const res = { statusCode: 0, headers: {}, body: "", writeHead(s, h) { this.statusCode = s; if (h) this.headers = h; }, end(b) { this.body = b; resolve(this); } };
+    handler(req, res);
+  });
 
-  const ok = await call({ method: "GET", url: "/api/dsh-dk/binary", headers: { host: "127.0.0.1:3080" } });
+test("路由：GET /binary 返回探测结果 + 下载信息、未知子路由 404、跨站 Host 403", async () => {
+  const handler = await mountRoutes();
+  assert.equal(typeof handler, "function", "webServer 路由应已注册");
+
+  const ok = await call(handler, { method: "GET", url: "/api/dsh-dk/binary", headers: { host: "127.0.0.1:3080" } });
   assert.equal(ok.statusCode, 200);
   const payload = JSON.parse(ok.body);
   assert.equal(payload.ok, true);
@@ -384,11 +475,53 @@ test("路由：GET /binary 返回探测结果 + 下载信息、未知子路由 4
   assert.ok(payload.release && typeof payload.release.pageUrl === "string", "应下发 Release 页面 URL");
   assert.ok(payload.manual && typeof payload.manual.binaryPath === "string", "应下发手动放置路径");
 
-  const notFound = await call({ method: "GET", url: "/api/dsh-dk/nope", headers: { host: "127.0.0.1:3080" } });
+  const notFound = await call(handler, { method: "GET", url: "/api/dsh-dk/nope", headers: { host: "127.0.0.1:3080" } });
   assert.equal(notFound.statusCode, 404);
 
-  const crossSite = await call({ method: "GET", url: "/api/dsh-dk/binary", headers: { host: "evil.example.com" } });
+  const crossSite = await call(handler, { method: "GET", url: "/api/dsh-dk/binary", headers: { host: "evil.example.com" } });
   assert.equal(crossSite.statusCode, 403);
+});
+
+test("路由：GET /binary/update 查最新发布并与插件版本比对（force 绕开缓存；查不到降级而不是冒充最新）", async () => {
+  const pkg = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8"));
+  const handler = await mountRoutes();
+  let mode = "ok";
+  const server = createServer((req, res) => {
+    if (req.url === "/dsh-dk/latest" && mode === "ok") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ name: "dsh-dk", version: "9.9.9" }));
+      return;
+    }
+    res.writeHead(500);
+    res.end("boom");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const saved = process.env.DK_REGISTRY;
+  process.env.DK_REGISTRY = "http://127.0.0.1:" + port + "/";
+  try {
+    const fresh = await call(handler, { method: "GET", url: "/api/dsh-dk/binary/update?force=1", headers: { host: "127.0.0.1:3080" } });
+    assert.equal(fresh.statusCode, 200);
+    const up = JSON.parse(fresh.body).update;
+    assert.equal(up.pkg, pkg.version, "对照的是插件自己的版本");
+    assert.equal(up.latest, "9.9.9");
+    assert.equal(up.pluginState, "outdated", "9.9.9 > 插件版本，应提示有新版");
+    assert.ok(/\/v9\.9\.9$/.test(up.latestUrl), "发布页链接要指向 9.9.9 那一版");
+    assert.equal(up.error, null);
+
+    mode = "down";
+    const degraded = await call(handler, { method: "GET", url: "/api/dsh-dk/binary/update?force=1", headers: { host: "127.0.0.1:3080" } });
+    const down = JSON.parse(degraded.body).update;
+    assert.equal(down.pluginState, "unknown", "查不到就不许说「已是最新」");
+    assert.equal(down.latest, null, "查不到时没有「最新版本」，别拿插件版本冒充");
+    assert.equal(down.latestUrl, null);
+    assert.ok(down.error && down.error.code, "应带回失败原因");
+    assert.ok(!("message" in down.error), "原因归界面本地化，服务端只给码与 HTTP 状态");
+  } finally {
+    server.close();
+    if (saved === undefined) delete process.env.DK_REGISTRY;
+    else process.env.DK_REGISTRY = saved;
+  }
 });
 
 // --- 新增：认证代理 / NO_PROXY / SOCKS / HTTP 状态码 / 平台提示 -----------------
