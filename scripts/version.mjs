@@ -24,16 +24,16 @@ function cargoVersion() {
 }
 
 function specVersion() {
-  const title = read('SPEC.md').split(/\r?\n/, 1)[0];
+  const title = read('docs/spec.md').split(/\r?\n/, 1)[0];
   const m = /SPEC v(\d+\.\d+\.\d+)/.exec(title);
-  if (!m) throw new Error('SPEC.md 第一行标题里没有「SPEC vX.Y.Z」：' + title);
+  if (!m) throw new Error('docs/spec.md 第一行标题里没有「SPEC vX.Y.Z」：' + title);
   return m[1];
 }
 
 const sources = [
   ['Cargo.toml [workspace.package].version', cargoVersion],
   ['package/package.json version', () => JSON.parse(read('package/package.json')).version],
-  ['SPEC.md 标题', specVersion],
+  ['docs/spec.md 标题', specVersion],
 ];
 
 const values = sources.map(([name, get]) => {

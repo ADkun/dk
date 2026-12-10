@@ -1,0 +1,22 @@
+[
+  {
+    "code": "LINENO",
+    "file": "docs/spec.md",
+    "msg": "引用中含行号（改用「文件 + 符号/小节名」等内容锚）: src/a.rs:12"
+  },
+  {
+    "code": "LINENO",
+    "file": "docs/spec.md",
+    "msg": "引用中含行号（改用「文件 + 符号/小节名」等内容锚）: SPEC.md:12"
+  },
+  {
+    "code": "LINENO",
+    "file": "docs/spec.md",
+    "msg": "引用中含行号（改用「文件 + 符号/小节名」等内容锚）: 第 155 行"
+  },
+  {
+    "code": "LINENO",
+    "file": "docs/spec.md",
+    "msg": "引用中含行号（改用「文件 + 符号/小节名」等内容锚）: package/index.js:278-384"
+  }
+]

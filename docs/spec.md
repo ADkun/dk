@@ -3,7 +3,7 @@
 > 一行一张卡，一次写入一次收获。**任意体量的项目，AOCI 级治理能力，零重建成本。**
 > Rust · 不依赖 git · 不依赖 harness · 单文件分发
 
-状态：v0.2 已冻结 2026-11-23。变更须在 §12 追加理由。
+状态：核心协议（卡片格式与工具面）自 v0.2 起冻结，变更须在 §12 追加理由；本文档当前发布版本见标题与 §12 变更记录。
 
 ---
 
@@ -456,39 +456,14 @@ AGENTS.md 受管块内容（不得出现 harness 工具名，见 A5）：
 
 ### 9.1 目录
 
-```
-dk/
-  Cargo.toml                 # workspace
-  SPEC.md                    # 本文件：协议与判据的唯一权威
-  MAINTAINING.md             # 维护手册：改动同步清单、CI 与发版怎么操作（§9.6）
-  AGENTS.md                  # agent 入口：五条红线、八条验收命令、指路（§9.6）
-  crates/
-    dk-core/                 # 纯库：全部逻辑在这里
-      src/lib.rs
-      src/card.rs            # 卡片解析/渲染/自校验
-      src/store.rs           # 读写、锁、CAS、坏行容器
-      src/managed.rs         # 「这个路径能不能受管」的唯一判定处
-      src/ignore_rules.rs    # .dkignore + 内置排除
-      src/tokenize.rs        # Script 双轨分词
-      src/search.rs          # BM25 + R 扩散 + 字面兜底
-      src/sweep.rs           # 待建清单、机器特征
-      src/check.rs           # 体检报告
-      src/serve.rs           # 七工具的唯一行为定义处（handle）
-      src/mcp.rs             # MCP 壳：JSON-RPC 帧 ↔ handle（供非 DSH harness，§9.4）
-    dk/                      # 单一二进制
-      src/main.rs            # init | sweep | check | get | put | map | serve | mcp | tokens | config
-  package/                   # DSH 插件（零依赖纯 JS，§9.3）
-    package.json             # type:module；dsh.bundle.patch 指向 cordis.patch.yml
-    cordis.patch.yml         # 插入插件条目（binary / root / prompt / callTimeoutMs）
-    index.js                 # 拉起 dk serve + 注册各工具 + 一段系统提示词
-  scripts/                   # 发版用的小脚本（零依赖 node）
-    version.mjs              # 三处版本号必须同号；--expect <tag> 给发版把关
-    release-notes.mjs        # Release 正文 ⇐ SPEC §12 的那一行（按圈号切成条目）
-    check-maintain.mjs       # 维护一致性：版本同号 / 断言总数 / 文档预算 / 引用可查 / 提示词同形 / 文档地图
-  .github/workflows/
-    ci.yml                   # 门禁：版本号与文档机检 → 三平台 fmt·clippy·test·build·e2e → 索引自检
-    release.yml              # 打 tag 发版：四目标构建、打包、SHA256SUMS、gh release create
-```
+工程按四个可独立理解的单元组织。文件级定位用 `dk_map`（`dk` 索引的职责），本文件不复刻逐文件清单——手抄的树会漂，且见 §9.6「文档层不建文件目录」。
+
+| 单元 | 职责 | 关键约束 |
+|---|---|---|
+| `crates/dk-core` | 纯库：卡片的解析 / 渲染 / 自校验、存储与并发（锁 + CAS）、受管判定、分词检索、体检——**全部逻辑都在这里** | 无 C 依赖；不引 `rayon`（`std::thread::scope` 够用）；`src/serve.rs` 的 `handle()` 是七个工具行为的唯一定义处 |
+| `crates/dk` | 单一二进制：CLI 子命令（init / sweep / check / get / put / map / serve / mcp / tokens / config） | 只做参数与输出，无业务判断 |
+| `package/` | DSH 插件（零依赖纯 JS）：拉起 `dk serve`、注册工具、注入一段系统提示词 | 无业务判断；工具名与参数三处声明之一（§9.3） |
+| `scripts/` · `.github/workflows/` | 发版与门禁小脚本（`version` / `release-notes` / `check-maintain` / `check-docs`）+ CI 与 release | 零依赖 node；机检判据住这里 |
 
 依赖：`blake3` `serde` `serde_json` `unicode-segmentation` `unicode-normalization` `clap` `ignore` `anyhow`。全纯 Rust，无 C 依赖，单文件分发。
 并行哈希用 `std::thread::scope` 手工切块（`check.rs`），够用，不引 `rayon`。
@@ -558,8 +533,8 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 
 | 环节 | 唯一入口 | 谁在守 |
 |---|---|---|
-| 版本号 | `Cargo.toml` 的 `[workspace.package].version` | `node scripts/version.mjs`：三处（`Cargo.toml` / `package/package.json` / `SPEC.md` 标题）必须同号；CI 的第一道 job 就是它 |
-| 变更记录 | `SPEC.md` §12 里以该版本号开头的行（一个版本可能不止一行：v0.3.5 就分「功能」与「发布整理」） | `node scripts/release-notes.mjs <tag>`：正文逐字取自那些行的「变更」格，按文件顺序拼起来；一行都没有就报错退出 |
+| 版本号 | `Cargo.toml` 的 `[workspace.package].version` | `node scripts/version.mjs`：三处（`Cargo.toml` / `package/package.json` / `docs/spec.md` 标题）必须同号；CI 的第一道 job 就是它 |
+| 变更记录 | `docs/spec.md` §12 里以该版本号开头的行（一个版本可能不止一行：v0.3.5 就分「功能」与「发布整理」） | `node scripts/release-notes.mjs <tag>`：正文逐字取自那些行的「变更」格，按文件顺序拼起来；一行都没有就报错退出 |
 | 触发 | `git push origin vX.Y.Z` | `.github/workflows/release.yml`：先 `version.mjs --expect <tag>` 拦「tag 与代码不同号」，再四目标构建、打包（二进制 + LICENSE + README）、算 `SHA256SUMS`，最后 `gh release create` |
 | 门禁 | 推 main 即跑 | `.github/workflows/ci.yml`：版本号同号与文档机检 → 三平台 fmt·clippy·test·build·e2e → `dk check` 收尾 |
 
@@ -572,18 +547,19 @@ CLI 的 `dk get/map/put/sweep` 保留给人和脚本；模型侧一律走 `serve
 
 **跑坏了不用挪 tag**：`gh workflow run release.yml -f tag=vX.Y.Z` 会用 main 上的流水线、把该 tag 的代码取下来跑（三个 job 的 `checkout` 都带 `ref: 该 tag`），对同一个 tag 重建资产。v0.3.5 首发就是这么救回来的：macOS 矩阵选了已下线的 `macos-13`/`macos-14`，arm64 挂在「configuration ... is not supported」、x64 一直 queued，而 tag 本身没有错。**别为了改流水线去删 tag 重推**——历史被人读到时，它已经指向过两棵不同的树。
 
-### 9.6 文档分四层，每层只有一个家
+### 9.6 文档分层，每层只有一个家
 
 缺的从来不是「文档写得少」，而是「改的时候没人告诉你要动哪几处」——`README.md` 的自测清单曾写着「73 条断言」，而那时 e2e 实际已经跑到 75 条：漂了一整版，没有任何一步会让它变红。
 
 | 层 | 家 | 回答 | 谁读 |
 |---|---|---|---|
-| 怎么用 | `README.md` | 装、上手、遇到问题怎么办 | 用 dk 的人 |
-| 协议与判据 | `SPEC.md`（本文件） | 卡片长什么样、工具怎么答、凭什么算过 | 改 dk 的人、复核者 |
-| 怎么改与怎么发 | `MAINTAINING.md` | 改了 X 必须同步哪几处、CI/发版怎么操作 | 维护者 |
-| agent 要守什么 | `AGENTS.md` | 五条红线、提交前八条命令 | agent（根入口） |
+| 怎么用 | `docs/usage.md` | 装、上手、遇到问题怎么办 | 用 dk 的人 |
+| 协议与判据 | `docs/spec.md`（本文件） | 卡片长什么样、工具怎么答、凭什么算过 | 改 dk 的人、复核者 |
+| 当前真相 / 未来 / 测试 | `docs/design.md` · `docs/roadmap.md` · `docs/testing-guide.md` | 什么是真的 / 打算成真什么 / 怎么验证 | 改 dk 的人 |
+| 怎么改与怎么发 | `docs/maintaining.md` | 改了 X 必须同步哪几处、CI/发版怎么操作 | 维护者 |
+| agent 要守什么 | `AGENTS.md` | 命令、五条红线、Quality Gates、阅读主线 | agent（根入口） |
 
-规则只有一条：**同一句话只在一个地方存在，其它地方给指针。** 判据也要能被执行——版本三处同号、断言总数、文档预算（`AGENTS.md` ≤200 行、`MAINTAINING.md` ≤160 行）、引用可查、提示词同形（L1 三处逐字同 + 两个时机都带 `dk_map`）、每个 `.md` 在文档地图里有一席之地，全部由 `scripts/check-maintain.mjs` 判、进 CI 的 `meta` job；判不了的（比如「一处事实一个家」）才留给评审。
+规则只有两条：**同一句话只在一个地方存在，其它地方给指针**；**能机检的判据都进 CI**——版本三处同号、断言总数、行数预算（`AGENTS.md` ≤200、`docs/design.md` ≤250、`docs/testing-guide.md` ≤300、`docs/roadmap.md` ≤60、`docs/maintaining.md` ≤160）、引用可查、frontmatter 四字段与 status 词表、roadmap 四节与验收判据、过程件隔离、提示词同形（L1 三处逐字同 + 两个时机都带 `dk_map`），全部由 `scripts/check-maintain.mjs` 判、进 CI 的 `meta` job；判不了的（比如「一处事实一个家」）才留给评审与对抗评审子智能体。文档层不建文件目录 / 场景路由——定位具体文件是 `dk` 索引的事，不是文档的事。
 
 ---
 

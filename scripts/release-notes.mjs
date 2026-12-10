@@ -24,7 +24,7 @@ if (!/^\d+\.\d+\.\d+/.test(version)) {
 // §12 的行长这样：| 2026-11-25 | v0.3.5：…… | 教训：…… |
 // 「变更」列里可能带反引号与竖线，所以按「| 」切开后逐个格子找以版本号开头的那个，
 // 不按列号硬取（行也曾经少过一格，按号码取会静默取错）。
-const rows = read('SPEC.md')
+const rows = read('docs/spec.md')
   .split(/\r?\n/)
   .filter((line) => /^\|\s*\d{4}-\d{2}-\d{2}\s*\|/.test(line));
 
@@ -38,7 +38,7 @@ for (const row of rows) {
   if (hit) hits.push(hit.replace(/^\*\*|\*\*$/g, '').trim());
 }
 if (hits.length === 0) {
-  console.error('SPEC.md §12 里没有 v' + version + ' 这一行：先补变更记录，再发版（Release 正文不允许手写另一份）');
+  console.error('docs/spec.md §12 里没有 v' + version + ' 这一行：先补变更记录，再发版（Release 正文不允许手写另一份）');
   process.exit(1);
 }
 
@@ -83,7 +83,7 @@ const notes = [
   '- Windows：下载 `dk-v' + version + '-x86_64-pc-windows-msvc.zip`，解压出 `dk.exe` 放进 PATH',
   '- Linux / macOS：下载对应 `dk-v' + version + '-<target>.zip`，解压出 `dk` 放进 PATH',
   '',
-  '升级后 `dk init` 幂等，会把 AGENTS.md 的受管块刷成新版。完整的判据与验收标准见仓库里的 `SPEC.md`（§12 变更记录）。',
+  '升级后 `dk init` 幂等，会把 AGENTS.md 的受管块刷成新版。完整的判据与验收标准见仓库里的 `docs/spec.md`（§12 变更记录）。',
   '',
 ].join('\n');
 

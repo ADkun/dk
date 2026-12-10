@@ -3,16 +3,17 @@
 //
 // 用法：node scripts/check-maintain.mjs        # 全部通过退出 0，有违例退出 1，脚本自身读不到东西退出 2
 //
-// 判七件事：
+// 判八件事：
 // 1. 版本三处同号（直接复用 scripts/version.mjs，别在这里再写一遍解析）
-// 2. 断言总数：SPEC.md / README.md / README.en.md 里写的数字 == package/test/e2e.mjs 里真正调用的 ok() 条数
+// 2. 断言总数：docs/spec.md / README.md / README.en.md 里写的数字 == package/test/e2e.mjs 里真正调用的 ok() 条数
 //    （数字漂过一次：SPEC 已写 v0.3.3，包还是 0.3.2，断言数 70/73 也对不上）
-// 3. 文档预算：AGENTS.md ≤ 200 行、MAINTAINING.md ≤ 160 行——手册一旦变成第二本 SPEC 就没人读
+// 3. 文档预算：AGENTS.md ≤ 200、docs/design ≤ 250、docs/testing-guide ≤ 300、docs/roadmap ≤ 60、docs/maintaining ≤ 160——某份一旦变成第二本 SPEC 就没人读
 // 4. 引用可查：维护类文档里反引号写的仓库内路径必须存在；不许写「文件:行号」（行号会烂）
 //    三处工具声明是否逐字一致不在这里判：e2e 真起 `dk mcp` 对拍过（比读源码正则可靠）
 // 5. 提示词同形：L1 受管块三处逐字同；MCP 的 initialize.instructions 也要写两个时机
-// 6. 文档地图：每个 .md 都要在 MAINTAINING.md 里有一席之地
+// 6. 治理域文档齐备（根 AGENTS + docs/*）
 // 7. 工具清单：SPEC §3 与中英 README 的工具数与名字必须等于实际 MCP tools/list（以 mcp.rs 的 tool_specs 为准；「六个工具」曾活了一整版）
+// 8. adg-doc-criterion 文档机械红线：行数预算 / frontmatter / 死链与行号 / 绝对路径 / 过程件隔离（scripts/check-docs.mjs，存量走基线豁免）
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -27,14 +28,13 @@ const ver = spawnSync(process.execPath, [join(root, 'scripts/version.mjs')], { e
 if (ver.status !== 0) bad.push('版本三处不同号：' + (ver.stderr || ver.stdout).trim().split('\n').join(' | '));
 
 // 2. 断言总数
-// 只认「当前」那一处数字：SPEC.md 的「N 条断言全过」，README.md 的「N 条断言」，README.en.md 的「N assertions」。
+// 只认「当前」那一处数字：docs/spec.md 的「N 条断言全过」，README.md 的「N 条断言」，README.en.md 的「N assertions」。
 // §10 与 §12 里还有一堆历史数字（「32 → 33」「原 26 条」），那些是记录，不是判据，不能一起比。
 const e2e = read('package/test/e2e.mjs');
 const actual = (e2e.match(/(^|[^\w.])ok\(/g) || []).length;
 const current = {
-  'SPEC.md': /(\d+) 条断言全过/,
-  'README.md': /(\d+) 条断言/,
-  'README.en.md': /(\d+) assertions/,
+  'docs/spec.md': /(\d+) 条断言全过/,
+  'docs/testing-guide.md': /(\d+) 条断言/,
 };
 for (const [file, re] of Object.entries(current)) {
   const m = read(file).match(re);
@@ -43,14 +43,14 @@ for (const [file, re] of Object.entries(current)) {
 }
 
 // 3. 文档预算
-const budget = { 'AGENTS.md': 200, 'MAINTAINING.md': 160 };
+const budget = { 'AGENTS.md': 200, 'docs/design.md': 250, 'docs/testing-guide.md': 300, 'docs/roadmap.md': 60, 'docs/maintaining.md': 160 };
 for (const [file, limit] of Object.entries(budget)) {
   const lines = read(file).split('\n').length;
-  if (lines > limit) bad.push(file + ' 有 ' + lines + ' 行，超过预算 ' + limit + ' 行：内容该下沉到 SPEC.md 或删');
+  if (lines > limit) bad.push(file + ' 有 ' + lines + ' 行，超过预算 ' + limit + ' 行：内容该下沉到 docs/spec.md 或删');
 }
 
 // 4. 引用可查
-const docs = ['AGENTS.md', 'MAINTAINING.md', 'README.md', 'README.en.md'];
+const docs = ['AGENTS.md', 'docs/maintaining.md', 'docs/design.md', 'docs/testing-guide.md', 'docs/roadmap.md', 'docs/usage.md', 'README.md', 'README.en.md'];
 const PATH_RE = /^[\w.\-/]+\.(md|rs|mjs|js|toml|yml|yaml|json)$/;
 for (const file of docs) {
   const text = read(file);
@@ -76,7 +76,7 @@ const l1 = [
   (() => { const m = norm(read('crates/dk-core/src/agents.rs')).match(/pub const BLOCK: &str = "<!-- dk:begin -->\n([\s\S]*?)\n<!-- dk:end -->";/); return m ? m[1] : null })(),
   // SPEC 的权威副本连标记一起写进代码块；只在 §6.2 小节内找含 dk:begin 的那个代码块，再过 blockOf 取正文。
   (() => {
-    const sec = norm(read('SPEC.md')).split('### 6.2')[1]?.split(/\n### /)[0] || '';
+    const sec = norm(read('docs/spec.md')).split('### 6.2')[1]?.split(/\n### /)[0] || '';
     const code = [...sec.matchAll(/```\n([\s\S]*?)\n```/g)].map((m) => m[1]).find((b) => b.includes('<!-- dk:begin -->'));
     return code ? blockOf(code) : null;
   })(),
@@ -92,10 +92,10 @@ let mcpInstr = '';
 try { mcpInstr = instrCell ? JSON.parse('"' + instrCell + '"') : '' } catch { mcpInstr = '' }
 if (!mcpInstr || !/找该读的文件.*dk_map/.test(mcpInstr) || !/改某个文件前.*dk_get.*R.*新鲜度/.test(mcpInstr) || !/先假定/.test(mcpInstr) || !/dk\.no_index/.test(mcpInstr)) bad.push('mcp.rs 的 initialize.instructions 没写两个时机（检索 dk_map / 改前 dk_get 看 R 与新鲜度）与「先假定、以 dk.no_index 推翻」的判据');
 
-// 6. 每个 .md 都要在维护手册的文档地图里有一席之地，否则新增的文档没人知道它在哪一层
-const map = read('MAINTAINING.md');
-for (const file of ['AGENTS.md', 'MAINTAINING.md', 'README.md', 'README.en.md', 'SPEC.md', 'package/README.md', 'skills/dk/SKILL.md']) {
-  if (!map.includes('`' + file + '`')) bad.push('MAINTAINING.md 的文档地图里没有 ' + file);
+// 6. 治理域文档齐备（不维护文档地图：文件级定位不在文档层职责内）
+const required = ['AGENTS.md', 'docs/design.md', 'docs/testing-guide.md', 'docs/roadmap.md', 'docs/spec.md', 'docs/maintaining.md', 'docs/usage.md'];
+for (const file of required) {
+  if (!existsSync(join(root, file))) bad.push('缺治理域文档：' + file);
 }
 
 // 7. 工具清单：文档声明的工具数与名字必须等于实际 MCP tools/list。实际取 mcp.rs 的 tool_specs（tools/list 的实现处，meta job 无二进制也能判）；逐字描述与真 tools/list 的对拍在 e2e（起真 dk mcp），这里只判数量与名字集合，二者分工。
@@ -103,14 +103,12 @@ for (const file of ['AGENTS.md', 'MAINTAINING.md', 'README.md', 'README.en.md', 
 const toolSet = (re, text) => new Set([...text.matchAll(re)].map((m) => m[1]));
 const actualTools = toolSet(/"name":\s*"(dk_[a-z_]+)"/g, mcpSrc);
 const pluginTools = toolSet(/name:\s*'(dk_[a-z_]+)'/g, read('package/index.js'));
-const spec3 = norm(read('SPEC.md')).split('## 3. 工具面')[1]?.split(/\n## /)[0] || '';
+const spec3 = norm(read('docs/spec.md')).split('## 3. 工具面')[1]?.split(/\n## /)[0] || '';
 const specTools = toolSet(/^### (dk_[a-z_]+)\s*$/gm, spec3);
-const readmeTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.md'));
-const readmeEnTools = toolSet(/^\| \x60(dk_[a-z_]+)\x60/gm, read('README.en.md'));
 const pkgJsonTools = toolSet(/(dk_[a-z_]+)/g, read('package/package.json'));
 const toolNames = (s) => [...s].sort().join(', ');
 const sameToolSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
-for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specTools], ['README.md 工具表', readmeTools], ['README.en.md 工具表', readmeEnTools], ['package.json meta 名单', pkgJsonTools]]) {
+for (const [label, set] of [['插件壳 SPECS', pluginTools], ['SPEC §3', specTools], ['package.json meta 名单', pkgJsonTools]]) {
   if (sameToolSet(actualTools, set)) continue;
   const miss = [...actualTools].filter((x) => !set.has(x));
   const extra = [...set].filter((x) => !actualTools.has(x));
@@ -128,9 +126,13 @@ const EN_NUM = { six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const lineOf = (text, idx) => text.slice(0, idx).split('\n').length;
 // 扫前剥掉 Markdown 链接/锚点 [文字](#锚点)（用等长空格替换，行号不漂）：它不是「N 个工具」的计数声明。
 const stripLinks = (s) => s.replace(/\[[^\]]*\]\([^)]*\)/g, (m) => m.replace(/[^\n]/g, ' '));
-const specCurrent = norm(read('SPEC.md')).split('\n## 12. 变更记录')[0]; // 历史按章节整段截断，不按句式猜
+const specCurrent = norm(read('docs/spec.md')).split('\n## 12. 变更记录')[0]; // 历史按章节整段截断，不按句式猜
 const numeralFiles = [
-  ['SPEC.md', specCurrent],
+  ['docs/spec.md', specCurrent],
+  ['docs/design.md', read('docs/design.md')],
+  ['docs/testing-guide.md', read('docs/testing-guide.md')],
+  ['docs/usage.md', read('docs/usage.md')],
+  ['docs/maintaining.md', read('docs/maintaining.md')],
   ['README.md', read('README.md')],
   ['README.en.md', read('README.en.md')],
   ['package/package.json', read('package/package.json')],
@@ -169,11 +171,18 @@ for (const [file, text] of numeralFiles) {
 // §3 开头的「七个，名字固定…」不是「N 工具」句式，单独取行首中文数字
 const spec3Lead = (spec3.trim().split('\n').map((s) => s.trim()).filter(Boolean)[0]) || '';
 const leadNum = spec3Lead.match(/^([六七八九十])/);
-if (leadNum && CN_NUM[leadNum[1]] !== actualTools.size) bad.push('SPEC.md §3 开头写「' + spec3Lead.slice(0, 24) + '…」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
+if (leadNum && CN_NUM[leadNum[1]] !== actualTools.size) bad.push('docs/spec.md §3 开头写「' + spec3Lead.slice(0, 24) + '…」，实际 MCP tools/list 有 ' + actualTools.size + ' 个工具');
 
 if (pending.length) {
   console.error('… 待确认（广扫命中，未阻断，请人工确认 ' + pending.length + ' 条）：');
   for (const line of pending) console.error('  · ' + line);
+}
+
+// 8. adg-doc-criterion 文档机械红线（行数预算 / frontmatter / 死链与行号 / 绝对路径 / 过程件隔离）
+//    存量历史问题记在基线里降为 WARN；新增即阻断。单独跑：node scripts/check-docs.mjs . --baseline scripts/check-docs.baseline.json
+const docsCheck = spawnSync(process.execPath, [join(root, 'scripts/check-docs.mjs'), root, '--baseline', join(root, 'scripts/check-docs.baseline.json')], { encoding: 'utf8' });
+if (docsCheck.status !== 0) {
+  bad.push('adg-doc-criterion 文档机械检查未过（node scripts/check-docs.mjs）：\n' + ((docsCheck.stdout || '') + (docsCheck.stderr || '')).trim());
 }
 
 if (bad.length) {
@@ -181,4 +190,4 @@ if (bad.length) {
   console.error('\n维护一致性检查未通过：' + bad.length + ' 条');
   process.exit(1);
 }
-console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、工具 ' + actualTools.size + ' 个三处一致、文档预算、引用可查、提示词同形、文档地图' + (pending.length ? '；待确认 ' + pending.length + ' 条（见上）' : ''));
+console.log('维护一致性 OK：版本三处同号、断言 ' + actual + ' 条对得上、工具 ' + actualTools.size + ' 个三处一致、文档预算、引用可查、提示词同形、治理域文档齐备、adg 文档机检' + (pending.length ? '；待确认 ' + pending.length + ' 条（见上）' : ''));

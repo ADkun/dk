@@ -2,8 +2,9 @@
 /target
 **/node_modules
 
-# 过程目录（临时脚本、基准、安装报告）
+# 过程目录（临时脚本、基准、安装报告、adg 文档过程件）
 _tmp/
+docs-work/
 
 # 编辑器与系统噪声
 .DS_Store

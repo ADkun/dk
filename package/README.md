@@ -8,23 +8,25 @@
    `ctx.inject(['systemPrompt'], …)` 等宿主服务就绪再注册——加载顺序反过来时会补上，不会静默丢失。
 
 不注册任何钩子，不监听文件系统，不看工具调用。所有行为都来自 `dk serve` 的 NDJSON
-（[SPEC §9.2](../SPEC.md)）——这里没有第二份逻辑，只有转发。
+（[SPEC §9.2](../docs/spec.md)）——这里没有第二份逻辑，只有转发。
 
 ## 安装
 
-**推荐：从 npm 安装（自动带二进制）**
+把 dsh-dk 加进 DSH，指向含插件清单 `cordis.patch.yml` 的目录（本仓库是 `package/`）。任选一种：
 
-按包名 `dsh-dk` 安装（DSH 插件管理器里按名安装，或 `npm install dsh-dk` 后加进 profile）。安装时 `postinstall` 会按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 二进制放进 `vendor/`，**无需预装 Rust**。若你的 npm / pnpm 默认不跑构建脚本（会提示 build scripts 被拦截），批准一次即可：npm 用 `npm install-scripts approve dsh-dk` 再 `npm rebuild dsh-dk`；pnpm（DSH 插件管理器的默认）用 `pnpm approve-builds` 勾上 `dsh-dk`；也可直接手动执行 `node node_modules/dsh-dk/scripts/install-binary.mjs`。离线 / 想跳过下载可设 `DK_SKIP_DOWNLOAD=1`。
+**图形界面（DSH 插件页 → 添加插件）**
+1. **市场**：`dsh-market` 收录后，在 dsh-market 里直接点安装。
+2. **远程（Git 路径）**：填入 Git 仓库中含该清单的子目录，如 `https://github.com/ADkun/dk#path:package`（`#path:package` 指到本仓库的 `package/`）。
+3. **本地（link 式）**：填入本地含该清单的目录，如你克隆目录下的 `package/`。
 
-**从源码 / 本机 profile 安装（开发用）**
+**命令行（`dsh plugin add`）**
+4. **本地**：`dsh plugin add --profile <profile名> link:<本地package路径>`
+5. **远程**：`dsh plugin add --profile <profile名> github:<作者名>/<仓库名>#path:package`
 
-1. 先有二进制：`cd ../ && cargo build --release`（产出 `target/release/dk.exe`）。
-2. 在 `~/.dsh/profiles/<profile>/package.json` 的 `dependencies` 加一行：
-
-   `"dsh-dk": "link:<本仓库绝对路径>/package"`（Windows 上写 `/` 或 JSON 里转义后的双反斜杠，别用单个裸反斜杠）
-
-3. 同一个文件的 `dsh.profile.bundles` 数组里加一行：`"dsh-dk"`。
-4. `pnpm install`（在 profile 目录），重启 DSH。
+**二进制从哪来**
+- 远程装（2、5）：插件清单里的 `postinstall` 按平台从 [GitHub Releases](https://github.com/ADkun/dk/releases) 下载对应的 `dk` 到 `vendor/`，无需预装 Rust；构建脚本被拦时批准一次即可（npm `npm install-scripts approve dsh-dk` + `npm rebuild dsh-dk`；pnpm `pnpm approve-builds`），离线可 `DK_SKIP_DOWNLOAD=1`。
+- 本地 link（3、4）：装前先备好二进制——源码 `cd ../ && cargo build --release`（产出 `target/release/dk.exe`），或把 `dk` 放进 `PATH`；插件按 `binary` 配置依次探测。
+- 装好后也能在「更多 → 设置 → dk 仓库索引」设置页探测 / 一键下载二进制（见下文）。
 
 ## 配置（插件页设置表单或 `cordis.patch.yml`）
 
@@ -59,6 +61,6 @@
 
 ## 这个壳刻意不做的事
 
-- 不注入「你还欠一张卡」之类的状态提醒——那需要监听工具调用，边界不可穷举（[SPEC §6.1](../SPEC.md)）。
+- 不注入「你还欠一张卡」之类的状态提醒——那需要监听工具调用，边界不可穷举（[SPEC §6.1](../docs/spec.md)）。
 - 不缓存、不重试、不改写参数：`dk` 说错就原样报给模型，让它自己改。
 - 不替你决定哪个目录是仓库：`root` 跟随会话，而不是写死在插件里。
